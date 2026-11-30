@@ -3,7 +3,7 @@ import { loadOpenedProject, saveProject } from '../projectIO'
 import { ASPECT_PRESETS, aspectPresetFor } from '@shared/types'
 import { runExport, useExportStatus } from '../export/runExport'
 import logoUrl from '../assets/logo.png'
-import { useToastStore } from '../state/toastStore'
+import { pushMediaError, useToastStore } from '../state/toastStore'
 
 export default function Toolbar({ onGoHome }: { onGoHome: () => void }) {
   const project = useProjectStore((s) => s.project)
@@ -48,7 +48,7 @@ export default function Toolbar({ onGoHome }: { onGoHome: () => void }) {
     const result = await runExport(project, path, 'Export')
     const toast = useToastStore.getState().push
     if (!result.ok) {
-      toast('error', `Export failed: ${result.error}`, 12000)
+      pushMediaError(`Export failed: ${result.error}`, 12000)
       return
     }
     // Tell the user it's done and where it went (CapCut shows a finished card with "Open folder").

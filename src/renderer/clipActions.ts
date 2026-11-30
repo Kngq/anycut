@@ -9,7 +9,7 @@ import { runExport } from './export/runExport'
 import { importAssets } from './media'
 import { selectionOf, useProjectStore } from './state/projectStore'
 import { useBinRequest } from './state/layoutStore'
-import { useToastStore } from './state/toastStore'
+import { pushMediaError, useToastStore } from './state/toastStore'
 
 const toast = (kind: 'info' | 'error', msg: string) => useToastStore.getState().push(kind, msg)
 
@@ -42,7 +42,7 @@ export async function exportSelectedClips() {
   if (!path) return
   const res = await renderSelection(path, 'Exporting selected clips')
   if (res.ok) toast('info', 'Selected clips exported.')
-  else toast('error', `Export failed: ${res.error}`)
+  else pushMediaError(`Export failed: ${res.error}`)
 }
 
 /**
@@ -54,7 +54,7 @@ export async function createCompoundClip() {
   if (ids.length < 2) return toast('info', 'Select two or more clips (Cmd-click) to create a compound clip.')
   const out = await window.api.compoundPath()
   const res = await renderSelection(out, 'Creating compound clip')
-  if (!res.ok) return toast('error', `Couldn't create the compound clip: ${res.error}`)
+  if (!res.ok) return pushMediaError(`Couldn't create the compound clip: ${res.error}`)
   const { assets, rejected } = await importAssets([out])
   const asset = assets[0]
   if (!asset) return toast('error', `Couldn't read the compound clip: ${rejected[0]?.reason ?? 'unknown error'}`)
@@ -66,7 +66,7 @@ export async function extractAudioToBin(clipId: string) {
   const found = assetOf(clipId)
   if (!found) return
   const res = await window.api.extractAudio(found.asset.path)
-  if (!res.ok || !res.outputPath) return toast('error', `Couldn't extract audio: ${res.error ?? 'unknown error'}`)
+  if (!res.ok || !res.outputPath) return pushMediaError(`Couldn't extract audio: ${res.error ?? 'unknown error'}`)
   const { assets } = await importAssets([res.outputPath])
   if (assets[0]) {
     useProjectStore.getState().addAsset(assets[0])

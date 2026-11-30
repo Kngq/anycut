@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useProjectStore } from '../state/projectStore'
-import { useToastStore } from '../state/toastStore'
+import { pushMediaError, useToastStore } from '../state/toastStore'
 import Slider from './Slider'
 import { MOTION_BLUR_DEFAULTS, MOTION_BLUR_TIMES, motionBlurInput } from '@shared/motionBlur'
 import type { MediaClip, MotionBlurSettings, SourceOverride } from '@shared/types'
@@ -51,7 +51,7 @@ export default function MotionBlurSection({ clip, assetPath }: { clip: MediaClip
     }
     if (!res.ok || !res.outputPath) {
       console.error('[anycut] motion blur failed:', res.error)
-      pushToast('error', 'Couldn’t apply Motion blur. Try again.')
+      pushMediaError('Couldn’t apply Motion blur. Try again.')
       return
     }
     setClipSourceOverride(clipId, {

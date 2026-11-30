@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useBinRequest } from '../state/layoutStore'
 import { useProjectStore } from '../state/projectStore'
-import { useToastStore } from '../state/toastStore'
+import { pushMediaError, useToastStore } from '../state/toastStore'
 import type { CaptionProgress, CaptionStatus } from '@shared/ipc'
 import {
   CAPTION_LANGUAGES,
@@ -70,7 +70,7 @@ export default function CaptionsPanel() {
     void window.api.captionStatus().then(setStatus)
     if (res.cancelled) return
     if (!res.ok || !res.results) {
-      pushToast('error', `Couldn't generate captions: ${res.error ?? 'unknown error'}`)
+      pushMediaError(`Couldn't generate captions: ${res.error ?? 'unknown error'}`)
       return
     }
     // Line length depends on the caption font size and the canvas width.

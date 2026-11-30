@@ -14,7 +14,7 @@ import { projectDuration } from '@shared/types'
 
 const store = () => useProjectStore.getState()
 import { useLayoutStore } from './state/layoutStore'
-import { useToastStore } from './state/toastStore'
+import { pushMediaError, useToastStore } from './state/toastStore'
 import { useRecentsStore } from './state/recentsStore'
 import { setImportErrorHandler } from './media'
 
@@ -39,7 +39,10 @@ export default function App() {
   // Route media-import rejections through the on-screen toast stack (explanatory, non-blocking)
   // instead of a bare alert().
   useEffect(() => {
-    setImportErrorHandler((message) => useToastStore.getState().push('error', message))
+    setImportErrorHandler((message) =>
+      // Unreadable files (as opposed to unsupported extensions) are usually fixed by re-encoding.
+      /couldn't be read/.test(message) ? pushMediaError(message) : useToastStore.getState().push('error', message)
+    )
     // Age-based cache cleanup once per launch (CapCut's cacheDate=30): drop derived media unused
     // for 30 days, keeping anything referenced by recent projects.
     const recents = useRecentsStore.getState().recents.map((r) => r.path)

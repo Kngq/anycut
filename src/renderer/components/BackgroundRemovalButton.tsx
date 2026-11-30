@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useProjectStore } from '../state/projectStore'
-import { useToastStore } from '../state/toastStore'
+import { pushMediaError, useToastStore } from '../state/toastStore'
 import type { BackgroundStatus, MattingModelId } from '@shared/ipc'
 import type { MediaClip } from '@shared/types'
 
@@ -68,7 +68,7 @@ export default function BackgroundRemovalButton({ clip, assetPath }: { clip: Med
     unsubscribe()
     setBusy('idle')
     if (!res.ok || !res.outputPath) {
-      pushToast('error', `Background removal failed: ${res.error ?? 'unknown error'}`)
+      pushMediaError(`Background removal failed: ${res.error ?? 'unknown error'}`)
       return
     }
     setClipSourceOverride(clip.id, { path: res.outputPath, previewPath: res.previewPath, kind: 'backgroundRemoved', hasAlpha: true })
