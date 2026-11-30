@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createEffect,
+  defaultTransform,
   effectCatalogEntry,
   effectParam,
   shakeWave,
@@ -13,11 +14,14 @@ import {
   effectGeometry,
   effectNeedsSubgraph,
   effectToFfmpegFilters,
+  explosionFrame,
+  explosionRate,
   flashMultiplier,
   isGeometryEffect,
   mirrorSubgraph,
   transitionToXfade
 } from './effects'
+import { buildFfmpegPlan } from './ffmpegGraph'
 
 describe('shakeWave', () => {
   it('is deterministic for a given (t, seed, freq, phase)', () => {
@@ -237,5 +241,32 @@ describe('transitionToXfade', () => {
 
   it('falls back to fade for an unknown type', () => {
     expect(transitionToXfade('nonsense')).toBe('fade')
+  })
+})
+
+describe('explosion', () => {
+  it('plays 72 sprite frames once, at CapCut speed mapping 0.5x..2x', () => {
+    expect(explosionRate(0)).toBe(0.5)
+    expect(explosionRate(1)).toBe(2)
+    expect(explosionFrame(0, 0.33)).toBe(0)
+    // Default speed 0.33 → rate ~1, so the burst lasts ~3 s.
+    expect(explosionFrame(2.9, 1 / 3)).toBe(69)
+    expect(explosionFrame(3.1, 1 / 3)).toBe(-1)
+  })
+
+  it('exports as an overlay of a looped atlas input, cropped per frame', () => {
+    const fx = createEffect('explosion', 'e')
+    const plan = buildFfmpegPlan(
+      {
+        id: 'p', name: 't', createdAt: 0, updatedAt: 0,
+        canvas: { width: 1080, height: 1920, fps: 30 },
+        assets: [{ id: 'a', path: '/tmp/a.mp4', kind: 'video', name: 'a', duration: 4, hasAudio: false }],
+        tracks: [{ id: 'v', type: 'video', name: 'V', muted: false, hidden: false, clips: [{ kind: 'media', id: 'c', trackId: 'v', start: 0, duration: 4, assetId: 'a', trimIn: 0, trimOut: 4, volume: 1, muted: false, speed: 1, reversed: false, frozen: false, transform: defaultTransform(), effects: [fx] }] }]
+      },
+      { effectAssetDir: '/res/effects' }
+    )
+    expect(plan.inputs.join(' ')).toContain('-loop 1 -framerate 30 -i /res/effects/explosion.png')
+    expect(plan.filterComplex).toContain('crop=256:256:')
+    expect(plan.filterComplex).toMatch(/overlay=x=-420:y=0:enable='lt\(t\\,/)
   })
 })

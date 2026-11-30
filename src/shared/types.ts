@@ -248,6 +248,7 @@ export type ClipEffectType =
   | 'blackWhite' // desaturate to B&W
   | 'flash' // exposure strobe/flash, effect #4
   | 'mirror' // horizontal mirror fold, effect #12 (simple mirror)
+  | 'explosion' // fireball burst overlay (CapCut "Explosion"), see shared/effects.ts
 
 export interface ClipEffect {
   /** Stable id so the Inspector can key/patch/remove a specific instance. */
@@ -332,6 +333,15 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
     params: [
       // 0 = mirror left half onto right, 1 = mirror right half onto left
       { key: 'side', label: 'Side (0=L,1=R)', min: 0, max: 1, step: 1, default: 0 }
+    ]
+  },
+  {
+    type: 'explosion',
+    label: 'Explosion',
+    params: [
+      // CapCut's sliders: Speed 0..1 (default 0.33) → 0.5×..2× playback; Opacity.
+      { key: 'speed', label: 'Speed', min: 0, max: 1, step: 0.01, default: 0.33 },
+      { key: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, default: 1 }
     ]
   }
 ]

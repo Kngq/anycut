@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { applyPostEffects, effectGeometry } from '@shared/effects'
+import '../effectAssets'
 import { createEffect, type ClipEffectType, type TransitionType } from '@shared/types'
 
 /** A tiny looping preview canvas that renders a built-in sample frame with ONE effect applied —

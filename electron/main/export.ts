@@ -20,7 +20,12 @@ export function exportProject(
 
   let plan
   try {
-    plan = buildFfmpegPlan(project, { textOverlay, lutDir: path.join(app.getPath('userData'), 'Cache', 'luts') })
+    plan = buildFfmpegPlan(project, {
+      textOverlay,
+      lutDir: path.join(app.getPath('userData'), 'Cache', 'luts'),
+      // Effect sprites ship unpacked next to the app (ffmpeg can't read inside app.asar).
+      effectAssetDir: app.isPackaged ? path.join(process.resourcesPath, 'effects') : path.join(app.getAppPath(), 'resources', 'effects')
+    })
     for (const f of plan.files ?? []) {
       mkdirSync(path.dirname(f.path), { recursive: true })
       writeFileSync(f.path, f.content)

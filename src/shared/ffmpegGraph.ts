@@ -1,7 +1,7 @@
 import { clipAudioFades, clipSpeedSegments, fontCatalogEntry, isFullCrop, resolveSourceOverridesWithAudio, type Clip, type ClipTransform, type MediaAsset, type MediaClip, type Project, type Track } from './types'
 import { animatedTransform } from './animations'
 import { buildLut, filterDef, filterFinish, LUT_SIZE, lutFileName, lutToCube, vignetteAngle } from './filters'
-import { effectNeedsSubgraph, effectToFfmpegFilters, mirrorSubgraph, transitionToXfade } from './effects'
+import { effectNeedsSubgraph, effectToFfmpegFilters, explosionSubgraph, mirrorSubgraph, transitionToXfade } from './effects'
 
 export interface FfmpegPlan {
   /** Files the filter graph reads (filter LUTs), keyed by absolute path; write them before
@@ -152,7 +152,10 @@ export interface TextOverlayInput {
   fps: number
 }
 
-export function buildFfmpegPlan(inputProject: Project, opts: { textOverlay?: TextOverlayInput; lutDir?: string } = {}): FfmpegPlan {
+export function buildFfmpegPlan(
+  inputProject: Project,
+  opts: { textOverlay?: TextOverlayInput; lutDir?: string; /** Folder holding effect sprites (explosion.png). */ effectAssetDir?: string } = {}
+): FfmpegPlan {
   // Clips with a baked stand-in (e.g. background removed) render from that file instead.
   const resolved = resolveSourceOverridesWithAudio(inputProject)
   const audioAssetFor = resolved.audioAssetFor
@@ -386,7 +389,15 @@ export function buildFfmpegPlan(inputProject: Project, opts: { textOverlay?: Tex
     if (!effects || effects.length === 0) return label
     let current = label
     for (const effect of effects) {
-      if (effectNeedsSubgraph(effect)) {
+      if (effect.type === 'explosion') {
+        // The sprite atlas, looped as a still at the project rate; one input per use (a filter
+        // input can only be consumed once).
+        const atlas = inputCount++
+        inputs.push('-loop', '1', '-framerate', String(fps), '-i', `${(opts.effectAssetDir ?? '.').replace(/\/+$/, '')}/explosion.png`)
+        const out = nextLabel('fxexp')
+        for (const line of explosionSubgraph(effect, width, height, atlas, current, out, nextLabel('fxspr'))) filters.push(line)
+        current = out
+      } else if (effectNeedsSubgraph(effect)) {
         const out = nextLabel('fxmir')
         const inter = { a: nextLabel('fxa'), b: nextLabel('fxb'), flipped: nextLabel('fxf') }
         for (const line of mirrorSubgraph(effect, width, height, current, out, inter)) filters.push(line)
