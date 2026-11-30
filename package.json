@@ -86,6 +86,10 @@
         {
           "from": "native-bin/anycut-matte",
           "to": "anycut-matte"
+        },
+        {
+          "from": "native-bin/anycut-track",
+          "to": "anycut-track"
         }
       ]
     },

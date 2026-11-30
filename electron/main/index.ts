@@ -11,6 +11,7 @@ import { cancelCaptions, captionStatus, stopCaptionWorker, transcribeSources } f
 import type { CaptionSource } from '@shared/captions'
 import { backgroundStatus, downloadBackgroundModel, removeBackground } from './background'
 import { cancelMotionBlur, motionBlur } from './motionBlur'
+import { cancelTracking, trackRegion, type TrackRequest } from './tracking'
 import type { MotionBlurSettings } from '@shared/types'
 import type { MattingModelId } from '@shared/ipc'
 import { cacheRoot, cacheUsage, cleanCache, protectedSourcesFor } from './cache'
@@ -174,6 +175,17 @@ ipcMain.handle('caption:transcribe', async (e, sources: CaptionSource[], languag
 
 ipcMain.handle('caption:cancel', async () => {
   cancelCaptions()
+})
+
+// Text motion tracking (tracking.ts): Vision on macOS, template matching elsewhere.
+ipcMain.handle('tracking:run', async (e, req: TrackRequest) => {
+  return trackRegion(req, (ratio) => {
+    if (!e.sender.isDestroyed()) e.sender.send('tracking:progress', ratio)
+  })
+})
+
+ipcMain.handle('tracking:cancel', async () => {
+  cancelTracking()
 })
 
 app.on('will-quit', () => stopCaptionWorker())

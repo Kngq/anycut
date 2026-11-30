@@ -1,6 +1,29 @@
 import type { CaptionWord, MediaAsset, MotionBlurSettings, Project, ThumbnailCover, Waveform } from './types'
 import type { CaptionSource } from './captions'
 import type { CaptionModelId } from './captionModels'
+import type { NormBox, TrackDirection, TrackSample } from './tracking'
+
+export interface TrackRequest {
+  path: string
+  /** The clip's source range (seconds), and the reference frame's source time inside it. */
+  rangeStart: number
+  rangeEnd: number
+  refSource: number
+  box: NormBox
+  direction: TrackDirection
+}
+
+export interface TrackResult {
+  ok: boolean
+  samples?: TrackSample[]
+  frameW?: number
+  frameH?: number
+  /** Source time where the target was lost, per direction (null = followed to the end). */
+  lostForward?: number | null
+  lostBackward?: number | null
+  error?: string
+  cancelled?: boolean
+}
 export type { ThumbnailCover, Waveform } from './types'
 
 export interface ProbeResult {
@@ -153,6 +176,10 @@ export interface AnycutApi {
   transcribeClips(sources: CaptionSource[], language: string, model: CaptionModelId): Promise<CaptionResult>
   cancelCaptions(): Promise<void>
   onCaptionProgress(cb: (p: CaptionProgress) => void): () => void
+  /** Text motion tracking: follows a box through a video's source range (see shared/tracking.ts). */
+  trackRegion(req: TrackRequest): Promise<TrackResult>
+  cancelTracking(): Promise<void>
+  onTrackingProgress(cb: (ratio: number) => void): () => void
   /** Local background removal (ONNX matting): status, one-time model download, and processing. */
   backgroundStatus(): Promise<BackgroundStatus>
   /** Progress (0..1) is reported on onBackgroundProgress. */

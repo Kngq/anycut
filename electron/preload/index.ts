@@ -37,6 +37,13 @@ const api: AnycutApi = {
     ipcRenderer.on('caption:progress', listener)
     return () => ipcRenderer.removeListener('caption:progress', listener)
   },
+  trackRegion: (req) => ipcRenderer.invoke('tracking:run', req),
+  cancelTracking: () => ipcRenderer.invoke('tracking:cancel'),
+  onTrackingProgress: (cb) => {
+    const listener = (_e: unknown, ratio: number) => cb(ratio)
+    ipcRenderer.on('tracking:progress', listener)
+    return () => ipcRenderer.removeListener('tracking:progress', listener)
+  },
   backgroundStatus: () => ipcRenderer.invoke('background:status'),
   downloadBackgroundModel: (model) => ipcRenderer.invoke('background:download', model),
   removeBackground: (path, model) => ipcRenderer.invoke('background:remove', path, model),

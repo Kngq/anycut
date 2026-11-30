@@ -145,6 +145,8 @@ interface ProjectState {
   /** Animation tab: replaces the clip's In/Out/Combo presets. `record` = add an undo step
    *  (off while a duration slider is being dragged). */
   setClipAnimations: (clipId: string, animations: MediaClip['animations'], record?: boolean) => void
+  /** Text Tracking tab: sets or clears (undefined) a text clip's motion tracking. Undoable. */
+  setTextTracking: (clipId: string, tracking: TextClip['tracking']) => void
   /** Text Animation tab: replaces a text clip's In/Out/Loop presets. `record` as above. */
   setTextAnimations: (clipId: string, animations: TextClip['textAnimations'], record?: boolean) => void
   /** Filters: sets or clears (undefined) the clip's filter. `record` = add an undo step (off
@@ -1085,6 +1087,17 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         clips: t.clips.map((c) => (c.id === clipId && c.kind === 'media' ? { ...c, animations: empty ? undefined : animations } : c))
       }))
       return { project, dirty: true, ...(record ? recordPast(s) : {}) }
+    }),
+
+  setTextTracking: (clipId, tracking) =>
+    set((s) => {
+      const found = findClip(s.project, clipId)
+      if (!found || found.clip.kind !== 'text') return {}
+      const project = updateTrack(s.project, found.track.id, (t) => ({
+        ...t,
+        clips: t.clips.map((c) => (c.id === clipId && c.kind === 'text' ? { ...c, tracking } : c))
+      }))
+      return { project, dirty: true, ...recordPast(s) }
     }),
 
   setTextAnimations: (clipId, animations, record = true) =>

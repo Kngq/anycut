@@ -1,6 +1,7 @@
 import { packWordTimes, type PackedWord } from '@shared/captions'
 import { applyTextCase, fontCatalogEntry, interpolateTransform, type Clip, type Project, type TextBox, type TextClip } from '@shared/types'
 import { textPoseAt } from '@shared/textAnimations'
+import { trackedObjectAt } from '@shared/tracking'
 
 /**
  * Draws text clips onto a 2D canvas. The live preview and the export (which bakes text into a
@@ -110,8 +111,9 @@ function fillBox(ctx: CanvasRenderingContext2D, box: TextBox, x: number, y: numb
  *  hit-test and outline the selected text without re-running the layout. */
 export const textBlockBounds = new Map<string, { x: number; y: number; w: number; h: number; t: number }>()
 
-/** Draws one text clip at timeline time `t`. Returns false if nothing was visible. */
-export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: number, width: number, height: number): boolean {
+/** Draws one text clip at timeline time `t`. Returns false if nothing was visible. `project`
+ *  is needed for motion tracking (the tracked video clip); without it tracking is ignored. */
+export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: number, width: number, height: number, project?: Project): boolean {
   if (t < clip.start || t >= clip.start + clip.duration) return false
   const local = t - clip.start
   const tf = interpolateTransform(clip.transform, local)
@@ -123,7 +125,10 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
   const family = swap?.family ?? catalogFont.family
   const stretch = swap ? swap.stretch ?? 'normal' : catalogFont.stretch ? stretchKeyword(catalogFont.stretch) : 'normal'
   const weight = swap?.weight ?? look.weight ?? (clip.bold ? 700 : 400)
-  const baseSize = clip.fontSize * tf.scale * (swap?.scale ?? 1)
+  // Motion tracking: where the tracked object is now vs. on the reference frame.
+  const tracked = project && clip.tracking ? trackedObjectAt(project, clip, t) : null
+  const trackScale = tracked && clip.tracking?.scale ? tracked.scale : 1
+  const baseSize = clip.fontSize * tf.scale * (swap?.scale ?? 1) * trackScale
   const style = clip.italic ? 'italic ' : ''
   const fontFor = (size: number) => `${style}${weight} ${size}px ${family}`
   // letterSpacing / fontStretch are newer than the TS DOM typings in use here.
@@ -170,8 +175,17 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
   const lineWidths = lines.map((l) => l.reduce((sum, p, i) => sum + p.w + (i > 0 ? space : 0), 0))
   const blockW = Math.max(...lineWidths)
   const blockH = lineHeights.reduce((a, b) => a + b, 0)
-  const x0 = (width - blockW) * tf.x
-  const y0 = (height - blockH) * tf.y + (swap?.dy ?? 0) * height
+  let x0 = (width - blockW) * tf.x
+  let y0 = (height - blockH) * tf.y + (swap?.dy ?? 0) * height
+  if (tracked) {
+    // The block centre keeps its offset from the object; with Distance on, that offset scales
+    // with the object. (With Scale on, the block was laid out larger around the same anchor.)
+    const c0x = x0 + blockW / 2
+    const c0y = y0 + blockH / 2
+    const k = clip.tracking?.distance ? tracked.scale : 1
+    x0 += tracked.cur.x + (c0x - tracked.ref.x) * k - c0x
+    y0 += tracked.cur.y + (c0y - tracked.ref.y) * k - c0y
+  }
   textBlockBounds.set(clip.id, { x: x0, y: y0, w: blockW, h: blockH, t })
   let y = y0
   for (let i = 0; i < lines.length; i++) {
@@ -358,7 +372,7 @@ export function drawTextLayer(ctx: CanvasRenderingContext2D, project: Project, t
   for (const track of project.tracks) {
     if (track.type !== 'text' || track.hidden) continue
     for (const clip of track.clips as Clip[]) {
-      if (clip.kind === 'text' && !clip.disabled && drawTextClip(ctx, clip, t, width, height)) drew = true
+      if (clip.kind === 'text' && !clip.disabled && drawTextClip(ctx, clip, t, width, height, project)) drew = true
     }
   }
   return drew

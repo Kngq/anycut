@@ -8,6 +8,7 @@ import { clipAudioFadeGain, clipFadeGain, clipSpeedAt, interpolateTransform, isF
 import { applyPostEffects, effectGeometry } from '@shared/effects'
 import { compositeTransition, getTransitionLayer, transitionLayerCanvas } from '../transitions'
 import { drawTextLayer, preloadCaptionFonts, textBlockBounds } from '../textRender'
+import { useTrackingUi } from '../state/trackingStore'
 import { offsetTransform, pointInBox, scaleTransform, snapAxis, type CanvasBox } from '@shared/transformEdit'
 import { useCropEditor } from './CropDialog'
 import '../preview.css'
@@ -329,6 +330,9 @@ export default function Preview() {
   // Positioned imperatively from the render loop (no React re-render per frame).
   const overlayRef = useRef<HTMLDivElement | null>(null)
   const selBoxRef = useRef<HTMLDivElement | null>(null)
+  // Motion-tracking box being placed (Inspector → Tracking), in canvas px.
+  const trackBoxRef = useRef<HTMLDivElement | null>(null)
+  const trackHintRef = useRef<HTMLDivElement | null>(null)
   const guideVRef = useRef<HTMLDivElement | null>(null)
   const guideHRef = useRef<HTMLDivElement | null>(null)
   const overlayStyleCache = useRef<Map<HTMLElement, string>>(new Map())
@@ -445,9 +449,54 @@ export default function Preview() {
         `left:${(box.cx * k - w / 2).toFixed(1)}px;top:${(box.cy * k - h / 2).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;transform:rotate(${box.rot}deg)`
       )
     }
+    const td = useTrackingUi.getState().draft
+    if (td && td.textClipId === state.selectedClipId) {
+      setCss(trackBoxRef.current, `left:${((td.cx - td.w / 2) * k).toFixed(1)}px;top:${((td.cy - td.h / 2) * k).toFixed(1)}px;width:${(td.w * k).toFixed(1)}px;height:${(td.h * k).toFixed(1)}px`)
+      setCss(trackHintRef.current, '')
+      // The text's own selection box would sit on top of it; hide it while placing the box.
+      setCss(selBoxRef.current, 'display:none')
+    } else {
+      setCss(trackBoxRef.current, 'display:none')
+      setCss(trackHintRef.current, 'display:none')
+    }
     const drag = dragRef.current
     setCss(guideVRef.current, drag?.active && drag.snapX ? `left:${((W / 2) * k).toFixed(1)}px` : 'display:none')
     setCss(guideHRef.current, drag?.active && drag.snapY ? `top:${((H / 2) * k).toFixed(1)}px` : 'display:none')
+  }
+
+  /** Drag the tracking box (anywhere inside it) or resize it from a corner. */
+  function onTrackBoxPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return
+    const d0 = useTrackingUi.getState().draft
+    const geo = overlayScale(useProjectStore.getState().project)
+    if (!d0 || !geo) return
+    e.preventDefault()
+    e.stopPropagation()
+    const corner = (e.target as HTMLElement).closest('[data-track-corner]')?.getAttribute('data-track-corner') ?? null
+    const x0 = e.clientX
+    const y0 = e.clientY
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - x0) / geo.k
+      const dy = (ev.clientY - y0) / geo.k
+      if (!corner) {
+        useTrackingUi.getState().moveDraft({ cx: d0.cx + dx, cy: d0.cy + dy })
+        return
+      }
+      // Resize from a corner; the opposite corner stays put.
+      const sx = corner.includes('e') ? 1 : -1
+      const sy = corner.includes('s') ? 1 : -1
+      const w = Math.max(16, d0.w + sx * dx)
+      const h = Math.max(16, d0.h + sy * dy)
+      useTrackingUi.getState().moveDraft({ w, h, cx: d0.cx + (sx * (w - d0.w)) / 2, cy: d0.cy + (sy * (h - d0.h)) / 2 })
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
   }
 
   /** Press on the preview: pick the clip under the pointer (keeping the current selection when
@@ -1024,6 +1073,14 @@ export default function Preview() {
         <div ref={selBoxRef} className="pv-sel" style={{ display: 'none' }}>
           {(['nw', 'ne', 'sw', 'se'] as const).map((c) => (
             <div key={c} className={`pv-handle ${c}`} data-corner={c} />
+          ))}
+        </div>
+        <div ref={trackHintRef} className="pv-track-hint" style={{ display: 'none' }}>
+          Move the box to the area you want to track
+        </div>
+        <div ref={trackBoxRef} className="pv-track" style={{ display: 'none' }} onPointerDown={onTrackBoxPointerDown}>
+          {(['nw', 'ne', 'sw', 'se'] as const).map((c) => (
+            <div key={c} className={`pv-handle ${c}`} data-track-corner={c} />
           ))}
         </div>
       </div>

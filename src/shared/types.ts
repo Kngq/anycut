@@ -1,4 +1,5 @@
 import type { TextAnimations } from './textAnimations'
+import type { TextTracking } from './tracking'
 export type MediaKind = 'video' | 'audio' | 'image'
 
 export interface ThumbnailCover {
@@ -546,6 +547,8 @@ export interface TextClip extends ClipBase {
    *  highlight, word-at-a-time pages, entrance animation. Absent = plain text as before. */
   look?: TextLook  /** In / Out / Loop text animations (shared/textAnimations.ts). Absent = none. */
   textAnimations?: TextAnimations
+  /** Motion tracking: the text follows an object in a video clip (shared/tracking.ts). */
+  tracking?: TextTracking
 }
 
 /** Letter case applied at render time; the typed text is kept as-is. */

@@ -133,3 +133,31 @@
   align-items: center;
   gap: 6px;
 }
+
+/* Motion-tracking box (Inspector → Tracking): the area to follow, placed on the current frame. */
+.pv-track {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--accent, #00c1cd);
+  background: rgba(0, 193, 205, 0.08);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  cursor: move;
+  z-index: 3;
+}
+.pv-track .pv-handle {
+  background: var(--accent, #00c1cd);
+}
+.pv-track-hint {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
