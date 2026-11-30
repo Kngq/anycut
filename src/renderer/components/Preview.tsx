@@ -4,7 +4,7 @@ import { filterDef } from '@shared/filters'
 import { renderFiltered } from '../filterRenderer'
 import { useProjectStore } from '../state/projectStore'
 import type { Clip, ClipTransform, MediaAsset, MediaClip, Project, Track } from '@shared/types'
-import { clipFadeGain, clipSpeedAt, interpolateTransform, isFullCrop, projectDuration, sourceTimeFor, formatMMSS } from '@shared/types'
+import { clipAudioFadeGain, clipFadeGain, clipSpeedAt, interpolateTransform, isFullCrop, projectDuration, sourceTimeFor, formatMMSS } from '@shared/types'
 import { applyPostEffects, effectGeometry } from '@shared/effects'
 import { compositeTransition, getTransitionLayer, transitionLayerCanvas } from '../transitions'
 import { drawTextLayer, preloadCaptionFonts, textBlockBounds } from '../textRender'
@@ -982,7 +982,7 @@ export default function Preview() {
           asset.duration,
           state.isPlaying && !clip.frozen && !clip.reversed,
           clip.muted || clip.volume <= 0,
-          clip.volume * clipFadeGain(clip, t - clip.start),
+          clip.volume * clipAudioFadeGain(clip, t - clip.start),
           clip,
           asset.name,
           nativeRate,

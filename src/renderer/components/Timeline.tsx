@@ -3,7 +3,7 @@ import Slider from './Slider'
 import { isMainVideoTrack, selectionOf, useProjectStore } from '../state/projectStore'
 import ClipContextMenu from './ClipContextMenu'
 import { useLayoutStore, TRACK_HEIGHTS, type TrackHeightMode } from '../state/layoutStore'
-import { effectCatalogEntry, formatMMSS, projectDuration, TRANSITION_CATALOG, type Clip, type MediaAsset, type ThumbnailCover, type Track } from '@shared/types'
+import { clipAudioFades, effectCatalogEntry, formatMMSS, projectDuration, TRANSITION_CATALOG, type Clip, type MediaAsset, type MediaClip, type ThumbnailCover, type Track } from '@shared/types'
 import { displayTracks } from '@shared/trackOrder'
 import { resolveDrop, type DragPayload, type DropResolution } from '@shared/dropTargets'
 import { clipDrawInsets, resizedTransitionDuration, transitionBlocks, type TransitionBlock } from '@shared/transitionBlocks'
@@ -400,7 +400,7 @@ export default function Timeline() {
   /** The time a trimmed edge is snapped to (drawn as a guide line). */
   const [trimSnap, setTrimSnap] = useState<number | null>(null)
   const [volumeDrag, setVolumeDrag] = useState<{ clipId: string } | null>(null)
-  const [fadeDrag, setFadeDrag] = useState<{ clipId: string; which: 'in' | 'out' } | null>(null)
+  const [fadeDrag, setFadeDrag] = useState<{ clipId: string; which: 'in' | 'out'; audio?: boolean } | null>(null)
   /** Marquee rectangle in timeline-body coordinates. */
   const [marquee, setMarquee] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
   const [dropTrackId, setDropTrackId] = useState<string | null>(null)
@@ -970,24 +970,32 @@ export default function Timeline() {
   }
 
   /** Fade handles (CapCut): drag the dot at a clip's top corner inward to fade it in / out. The
-   *  two fades never overlap. One undo step per gesture. */
-  function onFadePointerDown(e: React.MouseEvent, clip: Clip, which: 'in' | 'out') {
+   *  two fades never overlap. One undo step per gesture.
+   *  `audio`: the handles on a video clip's waveform strip, which fade only the sound
+   *  (audioFadeIn / audioFadeOut, starting from the fade the sound currently follows). */
+  function onFadePointerDown(e: React.MouseEvent, clip: Clip, which: 'in' | 'out', audio = false) {
     if (clip.kind !== 'media') return
     e.stopPropagation()
     e.preventDefault()
     selectClip(clip.id)
     const before = useProjectStore.getState().project
     const startX = e.clientX
-    const f0 = (which === 'in' ? clip.fadeIn : clip.fadeOut) ?? 0
-    setFadeDrag({ clipId: clip.id, which })
+    const fadesOf = (c: MediaClip) => (audio ? clipAudioFades(c) : { fadeIn: c.fadeIn ?? 0, fadeOut: c.fadeOut ?? 0 })
+    const f0 = which === 'in' ? fadesOf(clip).fadeIn : fadesOf(clip).fadeOut
+    setFadeDrag({ clipId: clip.id, which, audio })
     function onMove(ev: MouseEvent) {
       const cur = useProjectStore.getState().project.tracks.flatMap((t) => t.clips).find((c) => c.id === clip.id)
       if (!cur || cur.kind !== 'media') return
       const dx = (ev.clientX - startX) / pxPerSecond
-      const other = (which === 'in' ? cur.fadeOut : cur.fadeIn) ?? 0
+      const other = which === 'in' ? fadesOf(cur).fadeOut : fadesOf(cur).fadeIn
       const v = Math.min(Math.max(0, f0 + (which === 'in' ? dx : -dx)), Math.max(0, cur.duration - other))
       const rounded = Math.round(v * 100) / 100
-      updateMediaClipProps(clip.id, which === 'in' ? { fadeIn: rounded || undefined } : { fadeOut: rounded || undefined })
+      if (audio) {
+        // Keep an explicit 0 so a sound fade dragged away doesn't fall back to the picture fade.
+        updateMediaClipProps(clip.id, which === 'in' ? { audioFadeIn: rounded } : { audioFadeOut: rounded })
+      } else {
+        updateMediaClipProps(clip.id, which === 'in' ? { fadeIn: rounded || undefined } : { fadeOut: rounded || undefined })
+      }
     }
     function onUp() {
       window.removeEventListener('mousemove', onMove)
@@ -1237,7 +1245,7 @@ export default function Timeline() {
             endFrac={endFrac}
             visibleStart={visibleStart}
             visibleEnd={visibleEnd}
-            gain={track.type === 'audio' && clip.kind === 'media' ? clip.volume : 1}
+            gain={clip.kind === 'media' ? clip.volume : 1}
           />
         )}
         {clip.kind === 'media' && (() => {
@@ -1256,23 +1264,67 @@ export default function Timeline() {
                 </svg>
               )}
               <div
-                className={`fade-handle in ${fi > 0 ? 'set' : ''} ${fadeDrag?.clipId === clip.id && fadeDrag.which === 'in' ? 'active' : ''}`}
+                className={`fade-handle in ${fi > 0 ? 'set' : ''} ${fadeDrag?.clipId === clip.id && !fadeDrag.audio && fadeDrag.which === 'in' ? 'active' : ''}`}
                 style={{ left: Math.min(fiX, width - 8) }}
                 title={fi > 0 ? `Fade in ${(clip.fadeIn ?? 0).toFixed(1)}s` : 'Drag to fade in'}
                 onMouseDown={(e) => onFadePointerDown(e, clip, 'in')}
               />
               <div
-                className={`fade-handle out ${fo > 0 ? 'set' : ''} ${fadeDrag?.clipId === clip.id && fadeDrag.which === 'out' ? 'active' : ''}`}
+                className={`fade-handle out ${fo > 0 ? 'set' : ''} ${fadeDrag?.clipId === clip.id && !fadeDrag.audio && fadeDrag.which === 'out' ? 'active' : ''}`}
                 style={{ right: Math.min(foX, width - 8) }}
                 title={fo > 0 ? `Fade out ${(clip.fadeOut ?? 0).toFixed(1)}s` : 'Drag to fade out'}
                 onMouseDown={(e) => onFadePointerDown(e, clip, 'out')}
               />
-              {fadeDrag?.clipId === clip.id && (
+              {fadeDrag?.clipId === clip.id && !fadeDrag.audio && (
                 <span className="fade-chip" style={fadeDrag.which === 'in' ? { left: fiX + 10 } : { right: foX + 10 }}>
                   Fade {fadeDrag.which} {((fadeDrag.which === 'in' ? clip.fadeIn : clip.fadeOut) ?? 0).toFixed(1)}s
                 </span>
               )}
             </>
+          )
+        })()}
+        {track.type !== 'audio' && clip.kind === 'media' && hasWaveform && (() => {
+          // The sound of a video clip, on its waveform strip: the same volume line and fade
+          // handles a standalone audio clip has (CapCut). These fades are sound-only.
+          const af = clipAudioFades(clip)
+          const offset = inset.left * pxPerSecond
+          const fiX = Math.max(0, Math.min(af.fadeIn, clip.duration) * pxPerSecond - offset)
+          const foX = Math.max(0, Math.min(af.fadeOut, clip.duration) * pxPerSecond - inset.right * pxPerSecond)
+          const active = (w: 'in' | 'out') => (fadeDrag?.clipId === clip.id && fadeDrag.audio && fadeDrag.which === w ? 'active' : '')
+          return (
+            <div className="clip-audio-strip" style={{ height: videoWaveHeight }}>
+              {(fiX > 0 || foX > 0) && (
+                <svg className="fade-shade" width={width} height="100%" preserveAspectRatio="none" viewBox={`0 0 ${width} 100`}>
+                  {fiX > 0 && <polygon points={`0,0 ${fiX},0 0,100`} />}
+                  {foX > 0 && <polygon points={`${width - foX},0 ${width},0 ${width},100`} />}
+                </svg>
+              )}
+              <div
+                className={`fade-handle audio in ${fiX > 0 ? 'set' : ''} ${active('in')}`}
+                style={{ left: Math.min(fiX, width - 8) }}
+                title={fiX > 0 ? `Sound fade in ${af.fadeIn.toFixed(1)}s` : 'Drag to fade the sound in'}
+                onMouseDown={(e) => onFadePointerDown(e, clip, 'in', true)}
+              />
+              <div
+                className={`fade-handle audio out ${foX > 0 ? 'set' : ''} ${active('out')}`}
+                style={{ right: Math.min(foX, width - 8) }}
+                title={foX > 0 ? `Sound fade out ${af.fadeOut.toFixed(1)}s` : 'Drag to fade the sound out'}
+                onMouseDown={(e) => onFadePointerDown(e, clip, 'out', true)}
+              />
+              {fadeDrag?.clipId === clip.id && fadeDrag.audio && (
+                <span className="fade-chip" style={fadeDrag.which === 'in' ? { left: fiX + 10 } : { right: foX + 10 }}>
+                  Sound fade {fadeDrag.which} {(fadeDrag.which === 'in' ? af.fadeIn : af.fadeOut).toFixed(1)}s
+                </span>
+              )}
+              <div
+                className={`volume-line ${volumeDrag?.clipId === clip.id ? 'active' : ''}`}
+                style={{ top: `${(1 - Math.min(2, clip.volume) / 2) * 100}%` }}
+                onMouseDown={(e) => onVolumePointerDown(e, clip, videoWaveHeight)}
+                title={`Volume ${Math.round(clip.volume * 100)}%. Drag up or down.`}
+              >
+                {volumeDrag?.clipId === clip.id && <span className="volume-chip">{Math.round(clip.volume * 100)}%</span>}
+              </div>
+            </div>
           )
         })()}
         {track.type === 'audio' && clip.kind === 'media' && (

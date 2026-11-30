@@ -141,10 +141,12 @@ interface ProjectState {
   /** Patches one numeric param of one effect instance. */
   updateClipEffectParam: (clipId: string, effectId: string, key: string, value: number) => void
   updateTextClip: (clipId: string, patch: Record<string, unknown>) => void
-  updateMediaClipProps: (clipId: string, patch: Partial<Pick<MediaClip, 'volume' | 'muted' | 'changeAudioPitch' | 'fadeIn' | 'fadeOut'>>) => void
+  updateMediaClipProps: (clipId: string, patch: Partial<Pick<MediaClip, 'volume' | 'muted' | 'changeAudioPitch' | 'fadeIn' | 'fadeOut' | 'audioFadeIn' | 'audioFadeOut'>>) => void
   /** Animation tab: replaces the clip's In/Out/Combo presets. `record` = add an undo step
    *  (off while a duration slider is being dragged). */
   setClipAnimations: (clipId: string, animations: MediaClip['animations'], record?: boolean) => void
+  /** Text Animation tab: replaces a text clip's In/Out/Loop presets. `record` as above. */
+  setTextAnimations: (clipId: string, animations: TextClip['textAnimations'], record?: boolean) => void
   /** Filters: sets or clears (undefined) the clip's filter. `record` = add an undo step (off
    *  while the intensity slider is dragged). */
   setClipFilter: (clipId: string, filter: MediaClip['filter'], record?: boolean) => void
@@ -1081,6 +1083,18 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const project = updateTrack(s.project, found.track.id, (t) => ({
         ...t,
         clips: t.clips.map((c) => (c.id === clipId && c.kind === 'media' ? { ...c, animations: empty ? undefined : animations } : c))
+      }))
+      return { project, dirty: true, ...(record ? recordPast(s) : {}) }
+    }),
+
+  setTextAnimations: (clipId, animations, record = true) =>
+    set((s) => {
+      const found = findClip(s.project, clipId)
+      if (!found || found.clip.kind !== 'text') return {}
+      const empty = !animations || (!animations.in && !animations.out && !animations.loop)
+      const project = updateTrack(s.project, found.track.id, (t) => ({
+        ...t,
+        clips: t.clips.map((c) => (c.id === clipId && c.kind === 'text' ? { ...c, textAnimations: empty ? undefined : animations } : c))
       }))
       return { project, dirty: true, ...(record ? recordPast(s) : {}) }
     }),

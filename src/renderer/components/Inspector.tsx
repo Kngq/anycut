@@ -9,6 +9,7 @@ import MotionBlurSection from './MotionBlurSection'
 import { filterDef } from '@shared/filters'
 import { animationsOfKind, poseAt, type AnimationDef, type AnimationKind } from '@shared/animations'
 import StorageSection from './StorageSection'
+import TextAnimationPanel from './TextAnimationPanel'
 import { useCropEditor } from './CropDialog'
 import {
   COLOR_SPACES,
@@ -359,6 +360,7 @@ export default function Inspector() {
   const useProxies = useLayoutStore((s) => s.useProxies)
   const setUseProxies = useLayoutStore((s) => s.setUseProxies)
   const [tab, setTab] = useState<'video' | 'speed' | 'animation'>('video')
+  const [textTab, setTextTab] = useState<'text' | 'animation'>('text')
   const effectFocus = useProjectStore((s) => s.effectFocus)
 
   // A clip's effect badge (or a drop onto a clip) asks to reveal one effect: switch to the Video
@@ -477,6 +479,14 @@ export default function Inspector() {
       )}
 
       {clip.kind === 'text' && (
+        <div className="inspector-tabs">
+          <button className={`inspector-tab ${textTab === 'text' ? 'active' : ''}`} onClick={() => setTextTab('text')}>Text</button>
+          <button className={`inspector-tab ${textTab === 'animation' ? 'active' : ''}`} onClick={() => setTextTab('animation')}>Animation</button>
+        </div>
+      )}
+      {clip.kind === 'text' && textTab === 'animation' && <TextAnimationPanel clip={clip} />}
+
+      {clip.kind === 'text' && textTab === 'text' && (
         <>
           <Section title="Text">
             <div className="field-row">

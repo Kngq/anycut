@@ -1,5 +1,6 @@
 import { packWordTimes, type PackedWord } from '@shared/captions'
 import { applyTextCase, fontCatalogEntry, interpolateTransform, type Clip, type Project, type TextBox, type TextClip } from '@shared/types'
+import { textPoseAt } from '@shared/textAnimations'
 
 /**
  * Draws text clips onto a 2D canvas. The live preview and the export (which bakes text into a
@@ -115,15 +116,22 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
   const local = t - clip.start
   const tf = interpolateTransform(clip.transform, local)
   const look = clip.look ?? {}
-  const font = fontCatalogEntry(clip.fontFamily)
-  const weight = look.weight ?? (clip.bold ? 700 : 400)
-  const baseSize = clip.fontSize * tf.scale
+  // In / Out / Loop animation (shared/textAnimations.ts). A font animation swaps the face.
+  const pose = textPoseAt(clip.textAnimations, local, clip.duration)
+  const swap = pose.font
+  const catalogFont = fontCatalogEntry(clip.fontFamily)
+  const family = swap?.family ?? catalogFont.family
+  const stretch = swap ? swap.stretch ?? 'normal' : catalogFont.stretch ? stretchKeyword(catalogFont.stretch) : 'normal'
+  const weight = swap?.weight ?? look.weight ?? (clip.bold ? 700 : 400)
+  const baseSize = clip.fontSize * tf.scale * (swap?.scale ?? 1)
   const style = clip.italic ? 'italic ' : ''
-  const fontFor = (size: number) => `${style}${weight} ${size}px ${font.family}`
+  const fontFor = (size: number) => `${style}${weight} ${size}px ${family}`
+  // letterSpacing / fontStretch are newer than the TS DOM typings in use here.
+  const ext = ctx as unknown as { fontStretch: string; letterSpacing: string }
   const setFont = (size: number) => {
     ctx.font = fontFor(size)
-    // fontStretch is newer than the TS DOM typings in use here.
-    ;(ctx as unknown as { fontStretch: string }).fontStretch = font.stretch ? stretchKeyword(font.stretch) : 'normal'
+    ext.fontStretch = stretch
+    ext.letterSpacing = swap?.letterSpacing ? `${swap.letterSpacing * size}px` : '0px'
   }
   const display = (s: string) => applyTextCase(s, look.uppercase ? 'upper' : clip.textCase)
 
@@ -163,7 +171,7 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
   const blockW = Math.max(...lineWidths)
   const blockH = lineHeights.reduce((a, b) => a + b, 0)
   const x0 = (width - blockW) * tf.x
-  const y0 = (height - blockH) * tf.y
+  const y0 = (height - blockH) * tf.y + (swap?.dy ?? 0) * height
   textBlockBounds.set(clip.id, { x: x0, y: y0, w: blockW, h: blockH, t })
   let y = y0
   for (let i = 0; i < lines.length; i++) {
@@ -178,14 +186,22 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
   const placed = lines.flat()
   const lineEnds = new Set(lines.map((l) => l[l.length - 1]))
 
-  // ---- Page entrance animation, scaled about the block's centre. ----
-  const [sx, sy] = animationScale(look.animation, local - page.start)
-  if (sx <= 0.001 || sy <= 0.001) return true
+  // ---- Page entrance animation and the clip's text animation, about the block's centre. ----
+  const [px, py] = animationScale(look.animation, local - page.start)
+  const sx = px * pose.scaleX
+  const sy = py * pose.scaleY
+  const opacity = tf.opacity * pose.opacity
+  if (Math.abs(sx) <= 0.001 || Math.abs(sy) <= 0.001 || opacity <= 0.001) {
+    ext.letterSpacing = '0px'
+    return true
+  }
   ctx.save()
-  ctx.globalAlpha = tf.opacity
+  ctx.globalAlpha = opacity
+  if (pose.blur > 0) ctx.filter = `blur(${(pose.blur * baseSize).toFixed(2)}px)`
   const cx = x0 + blockW / 2
   const cy = y0 + blockH / 2
-  ctx.translate(cx, cy)
+  ctx.translate(cx + pose.dx * baseSize, cy + pose.dy * baseSize)
+  if (pose.rotation) ctx.rotate((pose.rotation * Math.PI) / 180)
   ctx.scale(sx, sy)
   ctx.translate(-cx, -cy)
   ctx.textBaseline = 'top'
@@ -215,12 +231,19 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
 
   // ---- Words: shadows, then outline, then fill. ----
   const unread = look.unreadOpacity ?? 1
+  // Character-level presets (typewriter, waves) number the page's non-space characters.
+  const charCount = pose.char ? placed.reduce((n, p) => n + Array.from(p.text).filter((ch) => ch.trim()).length, 0) : 0
+  let charIndex = 0
   for (const p of placed) {
     let alpha = 1
     if (local < p.word.packStart) alpha = unread
     else if (unread < 1) alpha = unread + (1 - unread) * clamp01((local - p.word.packStart) / REVEAL_SECONDS)
-    if (alpha <= 0.001) continue
-    ctx.globalAlpha = tf.opacity * alpha
+    if (alpha <= 0.001) {
+      if (pose.char) charIndex += Array.from(p.text).filter((ch) => ch.trim()).length
+      continue
+    }
+    const wordAlpha = opacity * alpha
+    ctx.globalAlpha = wordAlpha
     setFont(p.size)
     const isReading = p.word === reading
     const fill = isReading && look.highlight?.color ? look.highlight.color : clip.color || 'white'
@@ -228,34 +251,76 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
     // Text sits a little below the line box's top so descenders and outlines fit.
     const ty = p.y + p.size * 0.1
 
-    for (const sh of look.shadows ?? []) {
-      // Canvas shadows ignore the transform, so scale offsets/blur by the page animation.
-      ctx.shadowColor = sh.color
-      ctx.shadowBlur = sh.blur * p.size * sx
-      ctx.shadowOffsetX = sh.offsetX * p.size * sx
-      ctx.shadowOffsetY = sh.offsetY * p.size * sy
+    const paint = (text: string, x: number, y: number) => {
+      for (const sh of look.shadows ?? []) {
+        // Canvas shadows ignore the transform, so scale offsets/blur by the page animation.
+        ctx.shadowColor = sh.color
+        ctx.shadowBlur = sh.blur * p.size * sx
+        ctx.shadowOffsetX = sh.offsetX * p.size * sx
+        ctx.shadowOffsetY = sh.offsetY * p.size * sy
+        if (strokeW > 0) {
+          ctx.lineJoin = 'round'
+          ctx.lineWidth = strokeW * 2
+          ctx.strokeStyle = clip.stroke!.color
+          ctx.strokeText(text, x, y)
+        } else {
+          ctx.fillStyle = fill
+          ctx.fillText(text, x, y)
+        }
+      }
+      ctx.shadowColor = 'transparent'
+      ctx.shadowBlur = 0
+      ctx.shadowOffsetX = 0
+      ctx.shadowOffsetY = 0
       if (strokeW > 0) {
         ctx.lineJoin = 'round'
         ctx.lineWidth = strokeW * 2
         ctx.strokeStyle = clip.stroke!.color
-        ctx.strokeText(p.text, p.x, ty)
-      } else {
-        ctx.fillStyle = fill
-        ctx.fillText(p.text, p.x, ty)
+        ctx.strokeText(text, x, y)
       }
+      ctx.fillStyle = fill
+      ctx.fillText(text, x, y)
     }
-    ctx.shadowColor = 'transparent'
-    ctx.shadowBlur = 0
-    ctx.shadowOffsetX = 0
-    ctx.shadowOffsetY = 0
-    if (strokeW > 0) {
-      ctx.lineJoin = 'round'
-      ctx.lineWidth = strokeW * 2
-      ctx.strokeStyle = clip.stroke!.color
-      ctx.strokeText(p.text, p.x, ty)
+
+    if (pose.char) {
+      // One character at a time, each placed at its offset within the word.
+      const chars = Array.from(p.text)
+      let prefix = ''
+      let lastVisible = -1
+      for (let k = 0; k < chars.length; k++) {
+        const ch = chars[k]
+        const cxOff = ctx.measureText(prefix).width
+        prefix += ch
+        if (!ch.trim()) continue
+        const cp = pose.char(charIndex++, charCount)
+        if (cp.alpha <= 0.001) continue
+        lastVisible = k
+        ctx.globalAlpha = wordAlpha * Math.min(1, cp.alpha)
+        const chX = p.x + cxOff
+        const chY = ty + cp.dy * p.size
+        if (cp.scale !== 1) {
+          const w = ctx.measureText(ch).width
+          ctx.save()
+          ctx.translate(chX + w / 2, chY + p.size / 2)
+          ctx.scale(cp.scale, cp.scale)
+          paint(ch, -w / 2, -p.size / 2)
+          ctx.restore()
+        } else {
+          paint(ch, chX, chY)
+        }
+      }
+      ctx.globalAlpha = wordAlpha
+      // Underline only as far as the characters shown so far.
+      if (clip.underline && lastVisible >= 0 && lastVisible < chars.length - 1) {
+        const w = ctx.measureText(chars.slice(0, lastVisible + 1).join('')).width
+        ctx.fillStyle = fill
+        ctx.fillRect(p.x, ty + p.size * 0.98, w, Math.max(1, p.size * 0.06))
+        continue
+      }
+      if (lastVisible < 0) continue
+    } else {
+      paint(p.text, p.x, ty)
     }
-    ctx.fillStyle = fill
-    ctx.fillText(p.text, p.x, ty)
     if (clip.underline) {
       // One continuous rule per line: each word's rule runs on through the following space.
       const thick = Math.max(1, p.size * 0.06)
@@ -270,6 +335,7 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
     }
   }
   ctx.restore()
+  ext.letterSpacing = '0px'
   return true
 }
 
@@ -300,6 +366,6 @@ export function drawTextLayer(ctx: CanvasRenderingContext2D, project: Project, t
 
 /** Starts loading the bundled caption fonts so the first frames don't draw in a fallback face. */
 export function preloadCaptionFonts(): Promise<unknown> {
-  const fams = ['"TikTok Sans"', 'Montserrat', 'Archivo', 'Anton', '"Luckiest Guy"', 'Fredoka', 'Rubik']
-  return Promise.all(fams.flatMap((f) => [document.fonts.load(`400 48px ${f}`), document.fonts.load(`900 48px ${f}`)])).catch(() => undefined)
+  const fams = ['"TikTok Sans"', 'Montserrat', 'Archivo', 'Anton', '"Luckiest Guy"', 'Fredoka', 'Rubik', '"Noto Serif"', '"Martel Sans"', '"Alegreya Sans"']
+  return Promise.all(fams.flatMap((f) => [400, 700, 900].map((w) => document.fonts.load(`${w} 48px ${f}`)))).catch(() => undefined)
 }

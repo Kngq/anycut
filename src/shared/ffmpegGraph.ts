@@ -1,4 +1,4 @@
-import { clipSpeedSegments, fontCatalogEntry, isFullCrop, resolveSourceOverridesWithAudio, type Clip, type ClipTransform, type MediaAsset, type MediaClip, type Project, type Track } from './types'
+import { clipAudioFades, clipSpeedSegments, fontCatalogEntry, isFullCrop, resolveSourceOverridesWithAudio, type Clip, type ClipTransform, type MediaAsset, type MediaClip, type Project, type Track } from './types'
 import { animatedTransform } from './animations'
 import { buildLut, filterDef, filterFinish, LUT_SIZE, lutFileName, lutToCube, vignetteAngle } from './filters'
 import { effectNeedsSubgraph, effectToFfmpegFilters, mirrorSubgraph, transitionToXfade } from './effects'
@@ -738,8 +738,9 @@ export function buildFfmpegPlan(inputProject: Project, opts: { textOverlay?: Tex
   function fadePrefix(clip: MediaClip): string {
     const f = audioFades.get(clip.id)
     // The clip's own fade handles (linear), then any transition crossfade (equal-power).
-    const ui = Math.min(clip.fadeIn ?? 0, clip.duration)
-    const uo = Math.min(clip.fadeOut ?? 0, clip.duration)
+    const own = clipAudioFades(clip)
+    const ui = Math.min(own.fadeIn, clip.duration)
+    const uo = Math.min(own.fadeOut, clip.duration)
     let chain = ''
     if (ui > 0) chain += `afade=t=in:st=0:d=${ui},`
     if (uo > 0) chain += `afade=t=out:st=${Math.max(0, clip.duration - uo)}:d=${uo},`

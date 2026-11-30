@@ -3,6 +3,26 @@
    x-height/cap-height and the same stylistic sets. Its opsz axis follows font-size, so 12–13px UI
    text gets the "Text" cut CapCut uses. */
 /* Caption template fonts (SIL OFL / Apache 2.0; licences next to the files). */
+/* Font Cycle text animation (OFL, src/renderer/assets/fonts/*-OFL.txt). */
+@font-face {
+  font-family: 'Noto Serif';
+  src: url('./assets/fonts/NotoSerif-Variable.ttf') format('truetype');
+  font-weight: 100 900;
+  font-stretch: 62.5% 100%;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Martel Sans';
+  src: url('./assets/fonts/MartelSans-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Alegreya Sans';
+  src: url('./assets/fonts/AlegreyaSans-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-display: block;
+}
 @font-face {
   font-family: 'Montserrat';
   src: url('./assets/fonts/Montserrat-Variable.ttf') format('truetype');
@@ -1707,6 +1727,12 @@ input[type='range']:disabled::-webkit-slider-thumb {
   font-size: 11.5px;
   line-height: 1.45;
 }
+.captions-model-note {
+  margin: -2px 0 10px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.4;
+}
 .captions-generate {
   width: 100%;
   padding: 8px 10px;
@@ -3111,4 +3137,29 @@ input[type='range'].tl-zoom {
   line-height: 15px;
   pointer-events: none;
   white-space: nowrap;
+}
+
+/* A video clip's sound, on its waveform strip: volume line + sound-only fade handles. The strip
+   itself lets clicks through (so the clip still drags from there); its controls don't. */
+.clip-audio-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.clip-audio-strip > * {
+  pointer-events: auto;
+}
+
+.clip-audio-strip > .fade-shade {
+  pointer-events: none;
+}
+
+.clip-audio-strip .fade-handle {
+  top: 2px;
+  width: 7px;
+  height: 7px;
 }

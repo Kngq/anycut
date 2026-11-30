@@ -1,3 +1,4 @@
+import type { TextAnimations } from './textAnimations'
 export type MediaKind = 'video' | 'audio' | 'image'
 
 export interface ThumbnailCover {
@@ -466,6 +467,10 @@ export interface MediaClip extends ClipBase {
    *  tracks; sound fades with them. */
   fadeIn?: number
   fadeOut?: number
+  /** Sound-only fades, set from the handles on a video clip's waveform strip. When absent the
+   *  sound follows `fadeIn` / `fadeOut`. (Standalone audio clips just use fadeIn / fadeOut.) */
+  audioFadeIn?: number
+  audioFadeOut?: number
   assetId: string
   trimIn: number // seconds into the source media
   trimOut: number // seconds into the source media
@@ -539,7 +544,8 @@ export interface TextClip extends ClipBase {
   caption?: { words: CaptionWord[] }
   /** Richer styling used by caption templates (and available to any text): shadows, per-word
    *  highlight, word-at-a-time pages, entrance animation. Absent = plain text as before. */
-  look?: TextLook
+  look?: TextLook  /** In / Out / Loop text animations (shared/textAnimations.ts). Absent = none. */
+  textAnimations?: TextAnimations
 }
 
 /** Letter case applied at render time; the typed text is kept as-is. */
@@ -831,6 +837,16 @@ export function clipFadeGain(clip: Pick<MediaClip, 'duration' | 'fadeIn' | 'fade
   if (fi > 0 && localT < fi) g *= Math.max(0, localT / fi)
   if (fo > 0 && localT > clip.duration - fo) g *= Math.max(0, (clip.duration - localT) / fo)
   return g
+}
+
+/** The sound's fade lengths: its own (waveform-strip handles) when set, else the clip's. */
+export function clipAudioFades(clip: Pick<MediaClip, 'fadeIn' | 'fadeOut' | 'audioFadeIn' | 'audioFadeOut'>): { fadeIn: number; fadeOut: number } {
+  return { fadeIn: clip.audioFadeIn ?? clip.fadeIn ?? 0, fadeOut: clip.audioFadeOut ?? clip.fadeOut ?? 0 }
+}
+
+/** clipFadeGain for the clip's sound (see clipAudioFades). */
+export function clipAudioFadeGain(clip: Pick<MediaClip, 'duration' | 'fadeIn' | 'fadeOut' | 'audioFadeIn' | 'audioFadeOut'>, localT: number): number {
+  return clipFadeGain({ duration: clip.duration, ...clipAudioFades(clip) }, localT)
 }
 
 export function clipSpeedAt(clip: MediaClip, localT: number): number {
