@@ -15,6 +15,16 @@ import {
 } from '@shared/captions'
 import { CAPTION_TEMPLATES, captionTemplate, templateStyle } from '@shared/captionTemplates'
 import CaptionTemplateTile from './CaptionTemplateTile'
+import { CAPTION_MODELS, captionModel, type CaptionModelId } from '@shared/captionModels'
+
+const MODEL_PREF_KEY = 'anycut.captionModel'
+function readModelPref(): CaptionModelId {
+  try {
+    return captionModel(localStorage.getItem(MODEL_PREF_KEY) ?? undefined).id
+  } catch {
+    return 'standard'
+  }
+}
 
 /**
  * Auto captions: transcribes the chosen clips locally (Whisper in a utility process; see
@@ -37,6 +47,16 @@ export default function CaptionsPanel() {
     if (binRequest?.captionScope === 'selected') setScope('selected')
   }, [binRequest])
   const [language, setLanguage] = useState('auto')
+  const [modelId, setModelId] = useState<CaptionModelId>(readModelPref)
+  function pickModel(id: CaptionModelId) {
+    setModelId(id)
+    try {
+      localStorage.setItem(MODEL_PREF_KEY, id)
+    } catch {
+      // Not persisted; the choice still applies to this session.
+    }
+  }
+  const model = CAPTION_MODELS[modelId]
   const [progress, setProgress] = useState<CaptionProgress | null>(null)
   const [running, setRunning] = useState(false)
 
@@ -64,7 +84,7 @@ export default function CaptionsPanel() {
     if (sources.length === 0) return
     setRunning(true)
     setProgress(null)
-    const res = await window.api.transcribeClips(sources, language)
+    const res = await window.api.transcribeClips(sources, language, modelId)
     setRunning(false)
     setProgress(null)
     void window.api.captionStatus().then(setStatus)
@@ -120,6 +140,19 @@ export default function CaptionsPanel() {
         </select>
       </div>
 
+      <div className="field-row prop-row">
+        <label>Model</label>
+        <select value={modelId} disabled={running} onChange={(e) => pickModel(e.target.value as CaptionModelId)} title={model.description}>
+          {Object.values(CAPTION_MODELS).map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+              {status && !status.downloaded[m.id] ? ` (${formatSize(m.sizeMB)} download)` : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="captions-model-note">{model.description}</p>
+
       {running ? (
         <div className="captions-progress">
           <div className="captions-progress-label">{label}</div>
@@ -157,14 +190,18 @@ export default function CaptionsPanel() {
             </button>
           </div>
         )}
-        {status && !status.modelDownloaded && (
+        {status && !status.downloaded[modelId] && (
           <div>
-            The first run downloads the speech model ({status.modelName}, {status.modelSizeMB} MB) once. After that, captions work offline.
+            The first run downloads the {model.label.toLowerCase()} speech model ({formatSize(model.sizeMB)}) once. After that, captions work offline.
           </div>
         )}
       </div>
     </div>
   )
+}
+
+function formatSize(mb: number): string {
+  return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`
 }
 
 function progressLabel(p: CaptionProgress | null): string {

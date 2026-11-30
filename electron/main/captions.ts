@@ -7,13 +7,14 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { ffmpegPath } from './binaries'
 import { whisperModelReady } from './whisperModel'
 import type { CaptionProgress, CaptionResult, CaptionStatus } from '@shared/ipc'
+import { CAPTION_MODELS, captionModel } from '@shared/captionModels'
 import type { CaptionSource, CaptionWord } from '@shared/captions'
 
 /**
  * Local auto-captions, main-process side. For each clip to caption: ffmpeg extracts its trimmed
  * source range as 16 kHz mono float PCM, and the caption worker (captionWorker.ts, a
  * utilityProcess) transcribes it with Whisper and returns per-word times. Nothing leaves the
- * machine except the one-time model download (~136 MB from Hugging Face, cached under
+ * machine except the one-time model download (136 MB or ~1.1 GB from Hugging Face, cached under
  * <userData>/models/transformers and reused offline after that).
  */
 
@@ -31,7 +32,9 @@ async function exists(p: string): Promise<boolean> {
 }
 
 export async function captionStatus(): Promise<CaptionStatus> {
-  return { modelDownloaded: await whisperModelReady(cacheDir()), modelName: 'Whisper base (multilingual)', modelSizeMB: 136 }
+  const downloaded: CaptionStatus['downloaded'] = { standard: false, accurate: false }
+  for (const m of Object.values(CAPTION_MODELS)) downloaded[m.id] = await whisperModelReady(cacheDir(), m)
+  return { downloaded }
 }
 
 // ---- Worker lifecycle: one long-lived worker keeps the model in memory between runs. ----
@@ -102,7 +105,7 @@ export function cancelCaptions() {
 }
 
 /** Transcribes each source's range. Words come back in SOURCE time (seconds into the file). */
-export async function transcribeSources(sources: CaptionSource[], language: string, onProgress: (p: CaptionProgress) => void): Promise<CaptionResult> {
+export async function transcribeSources(sources: CaptionSource[], language: string, modelId: string, onProgress: (p: CaptionProgress) => void): Promise<CaptionResult> {
   if (running) return { ok: false, error: 'Captions are already being generated.' }
   running = true
   cancelled = false
@@ -120,7 +123,7 @@ export async function transcribeSources(sources: CaptionSource[], language: stri
       const id = `job-${++jobCounter}`
       const words = await new Promise<CaptionWord[]>((resolve, reject) => {
         pending.set(id, { resolve, reject, onProgress: (phase, ratio) => onProgress({ ...base, phase, ratio }) })
-        getWorker().postMessage({ type: 'transcribe', id, samplesPath, language, cacheDir: cacheDir() })
+        getWorker().postMessage({ type: 'transcribe', id, samplesPath, language, cacheDir: cacheDir(), model: captionModel(modelId).id })
       })
       results.push({ clipId: src.clipId, words: words.map((w) => ({ text: w.text, start: w.start + src.from, end: w.end + src.from })) })
       await fs.rm(samplesPath, { force: true })

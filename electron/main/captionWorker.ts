@@ -3,22 +3,23 @@
  * captions.ts, so model loading and inference never block the main process (which also serves
  * preview media over anycut-media://).
  *
- * Engine: Whisper base (multilingual) via transformers.js on onnxruntime-node. That's prebuilt
+ * Engine: Whisper (multilingual; base or large-v3-turbo, see shared/captionModels.ts) via
+ * transformers.js on onnxruntime-node. That's prebuilt
  * native code with no compiler and no Homebrew, and it runs fully on this machine. The model
- * (~136 MB) is fetched from Hugging Face on first use into `cacheDir` and read from there after
+ * (136 MB or ~1.1 GB) is fetched from Hugging Face on first use into `cacheDir` and read from there after
  * that. The `_timestamped` export carries the cross-attention outputs needed for per-word times.
  *
  * Protocol (parentPort messages):
- *   in : { type: 'transcribe', id, samplesPath, language, cacheDir }  (samplesPath: raw f32le 16 kHz mono)
+ *   in : { type: 'transcribe', id, samplesPath, language, cacheDir, model }  (samplesPath: raw f32le 16 kHz mono)
  *   out: { type: 'progress', id, phase: 'download' | 'transcribe', ratio }
  *        { type: 'result', id, words: { text, start, end }[] }      (seconds into the samples)
  *        { type: 'error', id, message }
  */
 import fs from 'node:fs/promises'
-import { ensureWhisperModel, WHISPER_MODEL_ID } from './whisperModel'
+import { ensureWhisperModel } from './whisperModel'
+import { captionModel, type CaptionModel } from '@shared/captionModels'
 import { chunksToWords, spreadPhraseWords, wordAlignmentFailed, type AsrChunk, type CaptionWord } from '@shared/captions'
 
-const MODEL_ID = WHISPER_MODEL_ID
 const SAMPLE_RATE = 16000
 /** Whisper sees 30 s at a time. transformers.js's own chunking drops most words when asked for
  *  word timestamps (measured: 21 words out of ~280 in 111 s), so we window the audio ourselves,
@@ -50,22 +51,28 @@ function fixWordTimestampCrop(asr: Asr) {
     original.call(model, outputs, heads, typeof numFrames === 'number' && numFrames > 0 ? Math.ceil(numFrames / 2) : numFrames, precision)
 }
 let asrPromise: Promise<Asr> | null = null
+/** Which model `asrPromise` holds. Only one is kept in memory: switching drops the other. */
+let asrModelId: string | null = null
 
-function loadAsr(cacheDir: string, onProgress: (ratio: number) => void): Promise<Asr> {
+function loadAsr(cacheDir: string, model: CaptionModel, onProgress: (ratio: number) => void): Promise<Asr> {
+  if (asrPromise && asrModelId !== model.id) {
+    const old = asrPromise
+    asrPromise = null
+    void old.then((a) => (a as unknown as { dispose?: () => Promise<void> }).dispose?.()).catch(() => {})
+  }
   if (!asrPromise) {
+    asrModelId = model.id
     asrPromise = (async () => {
       // Download + verify the files ourselves (whisperModel.ts), then load only from that folder:
       // transformers.js's own cache kept truncated downloads and then failed on them forever.
-      await ensureWhisperModel(cacheDir, onProgress)
+      await ensureWhisperModel(cacheDir, model, onProgress)
       const { pipeline, env } = await import('@huggingface/transformers')
       env.allowRemoteModels = false
       env.allowLocalModels = true
       env.localModelPath = cacheDir
       env.useFSCache = false
-      const asr = await pipeline('automatic-speech-recognition', MODEL_ID, {
-        // fp32 encoder (quantising it costs accuracy), 8-bit decoder (most of the speed win).
-        dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' }
-      })
+      // Per-model dtypes: see shared/captionModels.ts for why each was picked.
+      const asr = await pipeline('automatic-speech-recognition', model.repo, { dtype: model.dtype })
       fixWordTimestampCrop(asr as unknown as Asr)
       return asr as unknown as Asr
     })()
@@ -100,9 +107,9 @@ export function audioWindows(audio: Float32Array, windowS = WINDOW_S, searchS = 
   return out
 }
 
-async function transcribe(msg: { id: string; samplesPath: string; language: string; cacheDir: string }) {
+async function transcribe(msg: { id: string; samplesPath: string; language: string; cacheDir: string; model?: string }) {
   const progress = (phase: 'download' | 'transcribe', ratio: number) => port.postMessage({ type: 'progress', id: msg.id, phase, ratio })
-  const asr = await loadAsr(msg.cacheDir, (r) => progress('download', r))
+  const asr = await loadAsr(msg.cacheDir, captionModel(msg.model), (r) => progress('download', r))
   const buf = await fs.readFile(msg.samplesPath)
   // A Float32Array view needs a 4-byte-aligned offset; copy in the (rare) case it isn't.
   const n = Math.floor(buf.length / 4)
@@ -135,7 +142,7 @@ async function transcribe(msg: { id: string; samplesPath: string; language: stri
 }
 
 port.on('message', (e) => {
-  const msg = e.data as { type: string; id: string; samplesPath: string; language: string; cacheDir: string }
+  const msg = e.data as { type: string; id: string; samplesPath: string; language: string; cacheDir: string; model?: string }
   if (msg.type !== 'transcribe') return
   transcribe(msg).then(
     (words) => port.postMessage({ type: 'result', id: msg.id, words }),

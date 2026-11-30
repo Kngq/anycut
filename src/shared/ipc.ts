@@ -1,5 +1,6 @@
 import type { CaptionWord, MediaAsset, MotionBlurSettings, Project, ThumbnailCover, Waveform } from './types'
 import type { CaptionSource } from './captions'
+import type { CaptionModelId } from './captionModels'
 export type { ThumbnailCover, Waveform } from './types'
 
 export interface ProbeResult {
@@ -42,11 +43,9 @@ export interface CacheUsage {
   totalBytes: number
 }
 
-/** Local auto-captions: whether the speech model is already on disk (else the first run fetches it). */
+/** Local auto-captions: which speech models are already on disk (else the first run fetches it). */
 export interface CaptionStatus {
-  modelDownloaded: boolean
-  modelName: string
-  modelSizeMB: number
+  downloaded: Record<CaptionModelId, boolean>
 }
 
 /** Progress of a caption run, per clip. `ratio` is within the current phase. */
@@ -151,7 +150,7 @@ export interface AnycutApi {
   onExportProgress(cb: (progress: ExportProgress) => void): () => void
   /** Local auto-captions (Whisper via transformers.js, in a utility process). */
   captionStatus(): Promise<CaptionStatus>
-  transcribeClips(sources: CaptionSource[], language: string): Promise<CaptionResult>
+  transcribeClips(sources: CaptionSource[], language: string, model: CaptionModelId): Promise<CaptionResult>
   cancelCaptions(): Promise<void>
   onCaptionProgress(cb: (p: CaptionProgress) => void): () => void
   /** Local background removal (ONNX matting): status, one-time model download, and processing. */

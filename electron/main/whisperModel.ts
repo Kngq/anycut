@@ -11,21 +11,12 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-export const WHISPER_MODEL_ID = 'onnx-community/whisper-base_timestamped'
-/** Everything the pipeline reads for this model (fp32 encoder + 8-bit merged decoder). */
-export const WHISPER_FILES = [
-  'config.json',
-  'generation_config.json',
-  'preprocessor_config.json',
-  'tokenizer.json',
-  'tokenizer_config.json',
-  'onnx/encoder_model.onnx',
-  'onnx/decoder_model_merged_quantized.onnx'
-]
+import type { CaptionModel } from '@shared/captionModels'
+
 const MANIFEST = '.anycut-manifest.json'
 
-function modelDir(cacheDir: string): string {
-  return path.join(cacheDir, WHISPER_MODEL_ID)
+function modelDir(cacheDir: string, model: CaptionModel): string {
+  return path.join(cacheDir, model.repo)
 }
 
 async function sizeOf(p: string): Promise<number | null> {
@@ -36,24 +27,24 @@ async function sizeOf(p: string): Promise<number | null> {
 }
 
 /** True when every file is present at the size recorded when it was verified. */
-export async function whisperModelReady(cacheDir: string): Promise<boolean> {
-  const dir = modelDir(cacheDir)
+export async function whisperModelReady(cacheDir: string, model: CaptionModel): Promise<boolean> {
+  const dir = modelDir(cacheDir, model)
   let manifest: Record<string, number>
   try {
     manifest = JSON.parse(await fs.readFile(path.join(dir, MANIFEST), 'utf8'))
   } catch {
     return false
   }
-  for (const f of WHISPER_FILES) {
+  for (const f of model.files) {
     if (manifest[f] === undefined || (await sizeOf(path.join(dir, f))) !== manifest[f]) return false
   }
   return true
 }
 
 /** Downloads whatever is missing or incomplete. `onProgress` gets 0..1 over the whole download. */
-export async function ensureWhisperModel(cacheDir: string, onProgress?: (ratio: number) => void): Promise<void> {
-  if (await whisperModelReady(cacheDir)) return
-  const dir = modelDir(cacheDir)
+export async function ensureWhisperModel(cacheDir: string, model: CaptionModel, onProgress?: (ratio: number) => void): Promise<void> {
+  if (await whisperModelReady(cacheDir, model)) return
+  const dir = modelDir(cacheDir, model)
   await fs.mkdir(path.join(dir, 'onnx'), { recursive: true })
   let manifest: Record<string, number> = {}
   try {
@@ -62,15 +53,15 @@ export async function ensureWhisperModel(cacheDir: string, onProgress?: (ratio: 
     manifest = {}
   }
   // Sizes first (HEAD), so progress covers the whole download and complete files are kept.
-  const base = `https://huggingface.co/${WHISPER_MODEL_ID}/resolve/main/`
+  const base = `https://huggingface.co/${model.repo}/resolve/main/`
   const expected = new Map<string, number>()
-  for (const f of WHISPER_FILES) {
+  for (const f of model.files) {
     const res = await fetch(base + f, { method: 'HEAD', redirect: 'follow' })
     if (!res.ok) throw new Error(`model download failed: HTTP ${res.status} for ${f}`)
     expected.set(f, Number(res.headers.get('x-linked-size') ?? res.headers.get('content-length') ?? 0))
   }
   const todo: string[] = []
-  for (const f of WHISPER_FILES) {
+  for (const f of model.files) {
     const want = expected.get(f)!
     if (!want || (await sizeOf(path.join(dir, f))) !== want) todo.push(f)
     else manifest[f] = want

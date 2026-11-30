@@ -30,7 +30,7 @@ const api: AnycutApi = {
   generateThumbnails: (path, duration) => ipcRenderer.invoke('media:thumbnails', path, duration),
   generateWaveform: (path) => ipcRenderer.invoke('media:waveform', path),
   captionStatus: () => ipcRenderer.invoke('caption:status'),
-  transcribeClips: (sources, language) => ipcRenderer.invoke('caption:transcribe', sources, language),
+  transcribeClips: (sources, language, model) => ipcRenderer.invoke('caption:transcribe', sources, language, model),
   cancelCaptions: () => ipcRenderer.invoke('caption:cancel'),
   onCaptionProgress: (cb) => {
     const listener = (_e: unknown, p: Parameters<typeof cb>[0]) => cb(p)

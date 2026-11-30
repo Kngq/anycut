@@ -166,8 +166,8 @@ ipcMain.handle('caption:status', async () => {
   return captionStatus()
 })
 
-ipcMain.handle('caption:transcribe', async (e, sources: CaptionSource[], language: string) => {
-  return transcribeSources(sources, language, (p) => {
+ipcMain.handle('caption:transcribe', async (e, sources: CaptionSource[], language: string, model: string) => {
+  return transcribeSources(sources, language, model, (p) => {
     if (!e.sender.isDestroyed()) e.sender.send('caption:progress', p)
   })
 })
