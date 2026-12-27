@@ -23,6 +23,8 @@ for (const name of ['matte', 'track', 'subject']) {
     execFileSync('xcrun', ['swiftc', '-O', '-target', `${arch}-apple-macos12.0`, src, '-o', out], { stdio: 'inherit' })
     console.log(`built ${path.relative(root, out)} (${arch})`)
   } catch (err) {
+    // A release must not go out without one.
+    if (process.env.CI) throw err
     // The app falls back without them (ONNX matting, the built-in template tracker); don't fail the build.
     console.warn(`[buildNative] could not build anycut-${name} (Xcode command line tools missing?):`, err.message)
   }

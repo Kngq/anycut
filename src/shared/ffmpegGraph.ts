@@ -9,7 +9,7 @@ import { GLOW_SIGMA, HALFTONE_HARDNESS, HALFTONE_PITCH, buildLutFrom, LUT_SIZE, 
 import { clipGrade, gradeLutFileName } from './grade'
 import { CLARITY_FALLOFF, CLARITY_SIGMA, type ParsedLut } from './adjust'
 import { activeBlend } from './blendModes'
-import { blendGraph, blurWithAlpha, FLATTEN_ON_BLACK, keepAlpha, keyGraph, maskGraph, TO_BLEND_RGB, type GraphCtx } from './layerGraph'
+import { blendGraph, blurWithAlpha, escapeFilterPath, FLATTEN_ON_BLACK, keepAlpha, keyGraph, maskGraph, TO_BLEND_RGB, type GraphCtx } from './layerGraph'
 import { effectNeedsSubgraph, effectToFfmpegFilters, explosionSubgraph, isGeometryEffect, mirrorSubgraph, transitionToXfade, zoomBlurSubgraph } from './effects'
 import { gridSize, moveTrackAss, moveTrackFilters, type MoveTrackProbe } from './moveTrack'
 import { pixelStretchSubgraph } from './pixelStretch'
@@ -48,12 +48,6 @@ function escapeDrawtext(text: string): string {
     .replace(/'/g, "\\'")
     .replace(/%/g, '\\%')
     .replace(/\n/g, ' ')
-}
-
-/** A path as an unquoted filter option: escaped once for the option and once for the graph, so
- *  apostrophes, commas and drive colons survive. */
-function escapeFilterPath(path: string): string {
-  return path.replace(/[\\':]/g, '\\$&').replace(/[\\'[\],;]/g, '\\$&')
 }
 
 /** ffprobe transfer names for HDR: HLG and PQ. */
@@ -651,7 +645,7 @@ export function buildFfmpegPlan(
       if (!planFiles.has(path)) planFiles.set(path, lutToCube(buildLutFrom(grade.color), LUT_SIZE, 'anycut grade'))
       parts.push(
         `scale=in_color_matrix=bt709:in_range=tv,format=${alpha ? 'rgba' : 'rgb24'}`,
-        `lut3d=file='${path}':interp=trilinear`,
+        `lut3d=file=${escapeFilterPath(path)}:interp=trilinear`,
         `scale=out_color_matrix=bt709:out_range=tv,format=${alpha ? 'yuva420p' : 'yuv420p'}`
       )
     }

@@ -802,7 +802,7 @@ final class Picker {
         // Look again with the thing filling the view, for a crisp outline.
         let again = frame.foreground(in: viewOf(b, 1.6)).filter { $0.grid()[here] != 0 }
         let use = again.first.map { iou(minus($0.grid(), nobody), piece) > 0.6 ? $0 : m } ?? m
-        let keep = pieces(minus(use.grid(), nobody)).first { $0[here] != 0 } ?? piece
+        let keep: Bytes = pieces(minus(use.grid(), nobody)).first(where: { $0[here] != 0 }) ?? piece
         return compose([use], keep: grow(keep, 2), body: use, core: Bytes(repeating: 0, count: GW * GH))
       }
     }

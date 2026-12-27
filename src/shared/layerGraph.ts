@@ -11,6 +11,12 @@ import { maskImageSize, maskKey, maskPgm } from './mask'
 import type { BlendModeDef } from './blendModes'
 import type { ChromaKey, ClipMask } from './types'
 
+/** A path as an unquoted filter option: escaped once for the option and once for the graph, so
+ *  apostrophes, commas and drive colons survive. */
+export function escapeFilterPath(path: string): string {
+  return path.replace(/[\\':]/g, '\\$&').replace(/[\\'[\],;]/g, '\\$&')
+}
+
 export interface GraphCtx {
   filters: string[]
   nextLabel: (prefix: string) => string
@@ -67,7 +73,7 @@ export function keyGraph(g: GraphCtx, label: string, key: ChromaKey, srcAlpha: b
   let spill = ''
   if (p.spill > 0) {
     const path = g.file(`spill-${hashKey(`${p.u},${p.v},${p.spill}`)}.cube`, () => lutToCube(buildLutFrom((c) => despill(p, c)), LUT_SIZE, 'anycut spill'))
-    spill = `,${TO_RGB},format=rgb24,lut3d=file='${path}':interp=trilinear,${TO_YUV},format=yuv420p`
+    spill = `,${TO_RGB},format=rgb24,lut3d=file=${escapeFilterPath(path)}:interp=trilinear,${TO_YUV},format=yuv420p`
   }
   g.filters.push(`[${colourIn}]format=yuv420p${spill}[${colour}]`)
   g.filters.push(`[${grade(colour)}][${alpha}]alphamerge[${out}]`)

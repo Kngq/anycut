@@ -165,6 +165,9 @@ describe('adjust effects (spatial)', () => {
     expect(plan.files![0].path).toMatch(/^\/luts\/grade-.*\.cube$/)
     const fc = plan.filterComplex
     expect(fc).toContain('lut3d=')
+    // Windows folders: the drive colon and backslashes must reach ffmpeg.
+    const win = buildFfmpegPlan(project, { lutDir: 'C:\\Users\\me\\luts' })
+    expect(win.filterComplex).toContain('lut3d=file=C\\\\:\\\\\\\\Users')
     expect(fc).toContain('unsharp=3:3:1.440:3:3:0')
     expect(fc).toContain('gblur=sigma=38.40:planes=1')
     expect(fc).toContain('scale2ref=w=iw:h=ih')
