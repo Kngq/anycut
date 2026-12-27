@@ -1,0 +1,81 @@
+/* Split screen: the divider on the preview and its buttons (components/SplitScreen.tsx). */
+
+.split-divider {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.split-divider.rows {
+  left: 0;
+  right: 0;
+  height: 16px;
+  margin-top: -8px;
+  cursor: row-resize;
+}
+.split-divider.columns {
+  top: 0;
+  bottom: 0;
+  width: 16px;
+  margin-left: -8px;
+  cursor: col-resize;
+}
+
+.split-divider::before {
+  content: '';
+  position: absolute;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3);
+}
+.split-divider.rows::before { left: 0; right: 0; height: 2px; }
+.split-divider.columns::before { top: 0; bottom: 0; width: 2px; }
+.split-divider:hover::before,
+.split-divider:active::before { background: var(--accent); }
+
+.split-grip {
+  position: relative;
+  border-radius: 5px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+.split-divider.rows .split-grip { width: 38px; height: 8px; }
+.split-divider.columns .split-grip { width: 8px; height: 38px; }
+
+/* Beside the picture, so they never cover it. */
+.split-buttons {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(24, 24, 28, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+  cursor: default;
+}
+.split-divider.rows .split-buttons { left: calc(100% + 8px); flex-direction: column; }
+.split-divider.columns .split-buttons { bottom: 8px; }
+
+.split-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+.split-btn:hover { background: rgba(255, 255, 255, 0.16); }
+
+.split-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A picture on a split screen turns in quarter steps only (the toolbar's Flip). */
+.pv-sel[data-split] .pv-rotate { display: none; }

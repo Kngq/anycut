@@ -1,7 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { DEFAULT_MUFFLE } from '@shared/muffle'
 import { canInsertFreezeFrame, selectionOf, useProjectStore } from '../state/projectStore'
 import { createCompoundClip, exportSelectedClips, extractAudioToBin, openFileLocation, openTranscript, replaceClip } from '../clipActions'
+import { canSplitScreen } from '@shared/splitScreen'
+import { findMediaClip } from '../editProject'
 import { useCropEditor } from './CropDialog'
+import { hasSoundToMuffle, muffleClips } from '../muffleActions'
+import { clearBeats, detectClipBeats } from '../markerActions'
 
 /** A timeline clip's right-click menu (CapCut's layout: edit, look, audio, structure, file). */
 interface Item {
@@ -72,6 +77,8 @@ export default function ClipContextMenu({ x, y, clipId, onClose }: { x: number; 
   const allDisabled = selection.length > 0 && selection.every((id) => s.project.tracks.some((t) => t.clips.some((c) => c.id === id && c.disabled)))
   const hasSound = !!media && !!asset?.hasAudio
   const onVideoTrack = track.type === 'video'
+  const muffleIds = selection.filter((id) => hasSoundToMuffle(s.project, id))
+  const allMuffled = muffleIds.length > 0 && muffleIds.every((id) => findMediaClip(s.project, id)?.muffle)
   const playheadInside = s.playhead > clip.start + 0.05 && s.playhead < clip.start + clip.duration - 0.05
 
   // Order and grouping follow CapCut 9.5's timeline clip menu (MainTimelineMenuModel v2).
@@ -94,20 +101,26 @@ export default function ClipContextMenu({ x, y, clipId, onClose }: { x: number; 
         { label: 'Reverse', disabled: !media || asset?.kind !== 'video' || !onVideoTrack, run: () => media && s.setClipReversed(clipId, !media.reversed) },
         { label: 'Mirror', run: () => s.toggleClipFlipH(clipId) },
         { label: 'Rotate', run: () => s.rotateClip(clipId, 90) },
-        { label: 'Crop', disabled: !media || asset?.kind === 'audio', run: () => useCropEditor.getState().open(clipId) }
+        { label: 'Crop', disabled: !media || !!media.split || asset?.kind === 'audio', run: () => useCropEditor.getState().open(clipId) }
       ]
     },
     'sep',
     { label: 'Transcript', disabled: !hasSound || multi, run: () => openTranscript(clipId) },
     { label: 'Separate audio', disabled: !hasSound || !onVideoTrack || asset?.kind !== 'video' || !!media?.muted || multi, run: () => s.separateAudio(clipId) },
     { label: 'Extract audio', disabled: !hasSound || multi, run: () => void extractAudioToBin(clipId) },
+    { label: allMuffled ? 'Unmuffle sound' : 'Muffle sound', disabled: muffleIds.length === 0, run: () => muffleClips(muffleIds, allMuffled ? undefined : DEFAULT_MUFFLE) },
+    { label: 'Detect beats', disabled: !hasSound || multi || !!media?.frozen, run: () => void detectClipBeats(clipId) },
+    { label: 'Clear beats', disabled: !s.project.markers?.some((m) => m.kind === 'beat'), run: clearBeats },
     'sep',
     anyGrouped
       ? { label: 'Ungroup', shortcut: keys('⇧⌘G'), run: s.ungroupSelection }
       : { label: 'Group', shortcut: keys('⌘G'), disabled: !multi, run: s.groupSelection },
-    { label: 'Create compound clip', shortcut: keys('⌥G'), disabled: !multi, run: () => void createCompoundClip() },
+    media?.split
+      ? { label: 'Remove split screen', run: () => s.editSplitScreen(media.split!.id, { remove: true }) }
+      : { label: 'Split screen', disabled: !canSplitScreen(s.project, selection), run: s.splitScreen },
+    { label: 'Create compound clip', shortcut: keys('⌥G'), disabled: clip.kind === 'effect' || (!multi && clip.kind !== 'text'), run: () => void createCompoundClip() },
     'sep',
-    { label: 'Export selected clips', run: () => void exportSelectedClips() },
+    { label: 'Export selected clips', disabled: clip.kind === 'effect' && !multi, run: () => void exportSelectedClips() },
     {
       label: 'More clip actions',
       submenu: [

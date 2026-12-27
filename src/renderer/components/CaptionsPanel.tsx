@@ -11,10 +11,12 @@ import {
   captionSources,
   captionStyleOf,
   defaultCaptionStyle,
+  languageName,
   type CaptionScope
 } from '@shared/captions'
 import { CAPTION_TEMPLATES, captionTemplate, templateStyle } from '@shared/captionTemplates'
 import CaptionTemplateTile from './CaptionTemplateTile'
+import CaptionFiles from './CaptionFiles'
 import { CAPTION_MODELS, captionModel, type CaptionModelId } from '@shared/captionModels'
 
 const MODEL_PREF_KEY = 'anycut.captionModel'
@@ -59,6 +61,8 @@ export default function CaptionsPanel() {
   const model = CAPTION_MODELS[modelId]
   const [progress, setProgress] = useState<CaptionProgress | null>(null)
   const [running, setRunning] = useState(false)
+  /** Languages the last automatic run heard, and whether the model was sure of all of them. */
+  const [detected, setDetected] = useState<{ names: string; certain: boolean } | null>(null)
 
   useEffect(() => {
     void window.api.captionStatus().then(setStatus)
@@ -84,6 +88,7 @@ export default function CaptionsPanel() {
     if (sources.length === 0) return
     setRunning(true)
     setProgress(null)
+    setDetected(null)
     const res = await window.api.transcribeClips(sources, language, modelId)
     setRunning(false)
     setProgress(null)
@@ -93,6 +98,9 @@ export default function CaptionsPanel() {
       pushMediaError(`Couldn't generate captions: ${res.error ?? 'unknown error'}`)
       return
     }
+    const heard = res.results.flatMap((r) => (r.detectedLanguage && r.words.length > 0 ? [r.detectedLanguage] : []))
+    const names = [...new Set(heard.map((l) => languageName(l.code)))].join(', ')
+    if (names) setDetected({ names, certain: heard.every((l) => l.certain) })
     // Line length depends on the caption font size and the canvas width.
     const first = captionClips[0]
     const tpl = captionTemplate(pendingTemplate)
@@ -107,7 +115,7 @@ export default function CaptionsPanel() {
       return
     }
     setAutoCaptions(lines, pendingTemplate)
-    pushToast('info', `Added ${lines.length} caption${lines.length === 1 ? '' : 's'}.`)
+    pushToast('info', `Added ${lines.length} caption${lines.length === 1 ? '' : 's'}.${names ? ` Language detected: ${names}.` : ''}`)
   }
 
   const label = progressLabel(progress)
@@ -140,6 +148,12 @@ export default function CaptionsPanel() {
         </select>
       </div>
 
+      {detected && language === 'auto' && (
+        <p className="captions-model-note">
+          Detected: {detected.names}.{detected.certain ? '' : ' This is a guess; if it is wrong, choose the language and generate again.'}
+        </p>
+      )}
+
       <div className="field-row prop-row">
         <label>Model</label>
         <select value={modelId} disabled={running} onChange={(e) => pickModel(e.target.value as CaptionModelId)} title={model.description}>
@@ -166,6 +180,8 @@ export default function CaptionsPanel() {
           {captionClips.length > 0 ? 'Generate again' : 'Generate captions'}
         </button>
       )}
+
+      <CaptionFiles templateId={pendingTemplate} disabled={running} />
 
       <h3 className="captions-section">Templates</h3>
       <div className="caption-templates">

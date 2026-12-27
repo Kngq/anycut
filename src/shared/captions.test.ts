@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SEGMENT_OPTIONS, captionLinesFor, captionSources, chunksToWords, packWordTimes, segmentWords, spreadPhraseWords, timelineTimeForSource, wordAlignmentFailed, wordsToTimeline, type AsrChunk, type CaptionWord } from './captions'
+import { DEFAULT_SEGMENT_OPTIONS, captionLinesFor, captionSources, chunksToWords, languageName, packWordTimes, segmentWords, spreadPhraseWords, timelineTimeForSource, wordAlignmentFailed, wordsToTimeline, type AsrChunk, type CaptionWord } from './captions'
 import { createEmptyProject, defaultTransform, type MediaAsset, type MediaClip, type Project } from './types'
 
 function media(id: string, trackId: string, start: number, trimIn: number, trimOut: number, extra: Partial<MediaClip> = {}): MediaClip {
@@ -167,4 +167,8 @@ describe('Whisper word-time sanitising', () => {
     expect(words[0].start).toBe(64)
     expect(words[1].end).toBe(66)
   })
+})
+
+it('languageName covers codes outside the panel list', () => {
+  expect(['es', 'sv', 'jw', 'haw'].map(languageName)).toEqual(['Spanish', 'Swedish', 'Javanese', 'Hawaiian'])
 })

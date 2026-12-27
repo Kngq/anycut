@@ -53,13 +53,16 @@ iPhones record in HEVC, often in HDR (Dolby Vision). Converting those clips to H
 ## Features
 
 - **Timeline editing:** multi-track video, audio and text; split, trim, copy/paste, group, compound clips, undo/redo.
+- **Muffled sound:** one click makes a clip's music sound like it's coming through a wall, with a strength slider.
+- **Sound:** voiceover recording, noise reduction, even loudness, and beat markers.
 - **Speed:** constant speed, speed curves with presets (Montage, Hero, Bullet, Jump cut, Flash in/out), reverse, freeze frame, and an option to change the audio pitch with the speed.
-- **Look:** 15 colour filters with an intensity slider, effects (blur, shake, zoom, vignette, grain and more), transitions, crop, rotate, flip.
-- **Motion:** In / Out / Combo animations (zoom, slide, pop, shake, pulse…), keyframed position, scale and opacity, and optical-flow motion blur.
-- **Text and captions:** styled text, plus automatic captions transcribed on your machine (Whisper).
+- **Look:** more than 50 colour filters with an intensity slider, Adjust (colour, light, HSL, curves, imported LUTs), effects (blur, shake, zoom, zoom blur, vignette, grain and more) on one clip or as a layer over several, transitions, split screen, green screen, masks, blend modes, crop, rotate, flip.
+- **Motion:** In / Out / Combo animations (zoom, slide, pop, shake, pulse…), keyframes you edit on the preview and timeline, motion tracking for text and pictures, stabilizing, and optical-flow motion blur.
+- **Text and captions:** styled text, plus automatic captions transcribed on your machine (Whisper), and subtitle files in and out (.srt, .vtt).
+- **Click a subject (macOS 15+):** hover to see what would be picked, then click it or draw around it to keep or remove just that person, object, face or hand. It is followed through the whole clip, on your Mac.
 - **Background removal (early preview):** on-device person/subject cut-out. No uploads. The automatic masking is at a very early stage: it's slow on long clips and the edges aren't always clean yet.
 - **Media handling:** HDR footage is tone-mapped to SDR; preview proxies for heavy codecs (ProRes etc.); missing-media relinking; content-keyed cache you can clean from the app.
-- **Export:** H.264 MP4 rendered by ffmpeg, at the project's resolution and frame rate.
+- **Export:** H.264 or H.265 video, or the sound alone, rendered by ffmpeg at the resolution, frame rate and quality you choose.
 
 The ML models used by captions and background removal are downloaded the first time you use those features and then work offline.
 
@@ -79,7 +82,7 @@ Other scripts:
 
 ```sh
 npm test                 # unit tests (vitest)
-npm run test:export      # export smoke test through the real ffmpeg
+npm run test:export      # every export test, through the real ffmpeg
 npx tsc -p tsconfig.json --noEmit   # typecheck
 ```
 
@@ -106,7 +109,7 @@ You can also start it from the repository's **Actions** tab → **Release** → 
 
 ## Notes
 
-anycut is an independent project. It is not affiliated with, endorsed by, or connected to CapCut or ByteDance, and it ships no CapCut code or assets. Its filters, effects and animations are its own implementations.
+anycut is an independent project. It is not affiliated with, endorsed by, or connected to CapCut or ByteDance, and it ships no CapCut images, fonts, sounds or models. Most of its filters, effects and animations were written for anycut, many with CapCut's look as the reference. Some parts follow CapCut's own code or values closely: the Adjust panel's colour maths (`src/shared/adjust.ts`), the camera shake (`src/shared/types.ts`), the caption timing and caption templates (`src/shared/captions.ts`, `src/shared/captionTemplates.ts`, `src/renderer/textRender.ts`), the Font Cycle and Font Switch text animations (`src/shared/textAnimations.ts`), some animation curves (`src/shared/animations.ts`) and motion tracking's lost-target rule (`src/shared/tracking.ts`).
 
 ## Contributing
 

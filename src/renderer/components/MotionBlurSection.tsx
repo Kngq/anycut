@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
-import { useProjectStore } from '../state/projectStore'
+import { useEffect, useState } from 'react'
+import { cancelLayerBake, changeLayer, useBakeStatus } from '../overrideBake'
 import { pushMediaError, useToastStore } from '../state/toastStore'
 import Slider from './Slider'
-import { MOTION_BLUR_DEFAULTS, MOTION_BLUR_TIMES, motionBlurInput } from '@shared/motionBlur'
+import { MOTION_BLUR_DEFAULTS, MOTION_BLUR_TIMES } from '@shared/motionBlur'
+import { findLayer } from '@shared/stabilize'
 import type { MediaClip, MotionBlurSettings, SourceOverride } from '@shared/types'
 
 /**
  * Video > Motion blur (CapCut's "Motion blur" section): Blur / Blend / Direction / Times, then
  * Apply bakes the clip offline (electron/main/motionBlur.ts: optical-flow sub-frames + a virtual
  * shutter) and swaps THIS clip's source to the bake via `sourceOverride`, like background removal.
- * The preview simply plays the baked file. When the clip already has a background-removed bake,
- * that is what gets blurred (alpha kept), and "Remove motion blur" restores it.
+ * The preview simply plays the baked file. When the clip already has a background-removed or
+ * stabilized bake, that is what gets blurred, and "Remove motion blur" goes back to it.
  */
 const DIRECTIONS: { id: MotionBlurSettings['direction']; label: string }[] = [
   { id: 'both', label: 'Both' },
@@ -23,12 +24,11 @@ const TIMES_LABEL: Record<MotionBlurSettings['times'], string> = { 1: 'Once', 2:
 
 export default function MotionBlurSection({ clip, assetPath }: { clip: MediaClip; assetPath: string }) {
   const pushToast = useToastStore((s) => s.push)
-  const setClipSourceOverride = useProjectStore((s) => s.setClipSourceOverride)
-  const applied = clip.sourceOverride?.kind === 'motionBlur' ? clip.sourceOverride.motionBlur : undefined
+  const applied = findLayer(clip.sourceOverride, 'motionBlur')?.motionBlur
+  const bake = useBakeStatus()
   const [settings, setSettings] = useState<MotionBlurSettings>(() => pick(applied))
-  const [running, setRunning] = useState(false)
-  const [progress, setProgress] = useState(0)
-  const cancelled = useRef(false)
+  const busy = bake.clipId !== null
+  const running = bake.clipId === clip.id && bake.owner === 'motionBlur'
 
   // Selecting another clip shows that clip's applied settings (or the defaults).
   useEffect(() => setSettings(pick(applied)), [clip.id]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -37,43 +37,20 @@ export default function MotionBlurSection({ clip, assetPath }: { clip: MediaClip
   const dirty = !applied || (Object.keys(MOTION_BLUR_DEFAULTS) as (keyof MotionBlurSettings)[]).some((k) => applied[k] !== settings[k])
 
   async function apply() {
-    const clipId = clip.id
-    const { path, base } = motionBlurInput(clip.sourceOverride, assetPath)
-    cancelled.current = false
-    setRunning(true)
-    setProgress(0)
-    const unsubscribe = window.api.onMotionBlurProgress(setProgress)
-    const res = await window.api.motionBlur(path, settings).finally(unsubscribe)
-    setRunning(false)
-    if (res.cancelled || cancelled.current) {
-      pushToast('info', 'Motion blur canceled')
-      return
-    }
-    if (!res.ok || !res.outputPath) {
+    const res = await changeLayer(clip.id, assetPath, 'motionBlur', { set: { kind: 'motionBlur', settings } })
+    if (res.cancelled) pushToast('info', 'Motion blur canceled')
+    else if (!res.ok) {
       console.error('[anycut] motion blur failed:', res.error)
       pushMediaError('Couldn’t apply Motion blur. Try again.')
-      return
-    }
-    setClipSourceOverride(clipId, {
-      path: res.outputPath,
-      previewPath: res.previewPath,
-      kind: 'motionBlur',
-      hasAlpha: !!res.hasAlpha,
-      motionBlur: { ...settings, base }
-    })
-    pushToast('info', 'Motion blur applied')
+    } else pushToast('info', 'Motion blur applied')
   }
 
-  function cancel() {
-    cancelled.current = true
-    void window.api.cancelMotionBlur()
+  async function remove() {
+    const res = await changeLayer(clip.id, assetPath, 'motionBlur', { remove: 'motionBlur' })
+    if (!res.ok && !res.cancelled) pushMediaError(`Couldn’t remove Motion blur: ${res.error}`)
   }
 
-  function remove() {
-    setClipSourceOverride(clip.id, applied?.base)
-  }
-
-  const pct = Math.round(progress * 100)
+  const pct = Math.round(bake.progress * 100)
   const unit = { format: (v: number) => String(Math.round(v)) }
   return (
     <>
@@ -125,15 +102,15 @@ export default function MotionBlurSection({ clip, assetPath }: { clip: MediaClip
       {running ? (
         <div className="field-row prop-row">
           <label>Applying motion blur... {pct}%</label>
-          <button onClick={cancel}>Cancel</button>
+          <button onClick={cancelLayerBake}>Cancel</button>
         </div>
       ) : (
         <div className="field-row" style={{ display: 'flex', gap: 8 }}>
-          <button className="btn-primary" style={{ flex: 1 }} disabled={!dirty} onClick={() => void apply()}>
+          <button className="btn-primary" style={{ flex: 1 }} disabled={!dirty || busy} onClick={() => void apply()}>
             {applied ? 'Apply changes' : 'Apply'}
           </button>
           {applied && (
-            <button style={{ flex: 1 }} onClick={remove}>
+            <button style={{ flex: 1 }} disabled={busy} onClick={() => void remove()}>
               Remove motion blur
             </button>
           )}

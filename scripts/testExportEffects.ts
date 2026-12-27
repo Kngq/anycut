@@ -72,14 +72,15 @@ function buildProject(opts: { effect?: ClipEffectType; transition?: TransitionTy
   return project
 }
 
-const effectTypes: ClipEffectType[] = ['kenBurns', 'shake', 'blur', 'vignette', 'grain', 'blackWhite', 'flash', 'mirror']
+const effectTypes: ClipEffectType[] = ['kenBurns', 'shake', 'blur', 'vignette', 'grain', 'blackWhite', 'flash', 'mirror', 'zoomBlur', 'pixelStretch', 'moveTrack', 'choppy']
 const transitionTypes: TransitionType[] = ['dipToWhite', 'dissolve', 'slideLeft', 'wipeRight', 'zoomIn', 'circleOpen']
 
 let failures = 0
 
 for (const effect of effectTypes) {
   const project = buildProject({ effect })
-  const plan = buildFfmpegPlan(project)
+  const plan = buildFfmpegPlan(project, { lutDir: WORKDIR })
+  for (const f of plan.files ?? []) fs.writeFileSync(f.path, f.content)
   const out = path.join(WORKDIR, `effect-${effect}.mp4`)
   const res = run(planToFfmpegArgs(plan, out), `effect ${effect}`)
   if (!res.ok || !fs.existsSync(out) || fs.statSync(out).size < 1000) {
@@ -92,7 +93,8 @@ for (const effect of effectTypes) {
 
 for (const transition of transitionTypes) {
   const project = buildProject({ transition })
-  const plan = buildFfmpegPlan(project)
+  const plan = buildFfmpegPlan(project, { lutDir: WORKDIR })
+  for (const f of plan.files ?? []) fs.writeFileSync(f.path, f.content)
   const out = path.join(WORKDIR, `transition-${transition}.mp4`)
   const res = run(planToFfmpegArgs(plan, out), `transition ${transition}`)
   if (!res.ok || !fs.existsSync(out) || fs.statSync(out).size < 1000) {
@@ -109,7 +111,8 @@ for (const transition of transitionTypes) {
   const v = project.tracks.find((t) => t.type === 'video')!
   const c2 = v.clips[1] as MediaClip
   c2.effects = [createEffect('vignette', 'v1'), createEffect('grain', 'g1'), createEffect('mirror', 'm1')]
-  const plan = buildFfmpegPlan(project)
+  const plan = buildFfmpegPlan(project, { lutDir: WORKDIR })
+  for (const f of plan.files ?? []) fs.writeFileSync(f.path, f.content)
   const out = path.join(WORKDIR, 'combined.mp4')
   const res = run(planToFfmpegArgs(plan, out), 'combined')
   if (!res.ok || !fs.existsSync(out) || fs.statSync(out).size < 1000) {

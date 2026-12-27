@@ -9,14 +9,23 @@ import { ensureVideoCover } from './thumbnails'
 import { ensureWaveform } from './waveform'
 import { cancelCaptions, captionStatus, stopCaptionWorker, transcribeSources } from './captions'
 import type { CaptionSource } from '@shared/captions'
-import { backgroundStatus, downloadBackgroundModel, removeBackground } from './background'
+import { openSubtitleFile, saveSubtitleFile } from './subtitleFiles'
+import type { SubtitleFormat } from '@shared/subtitles'
+import { backgroundStatus, downloadBackgroundModel, popCutout, removeBackground } from './background'
+import { cancelSubject, cutOutSubject, downloadSubjectModel, endSubjectPick, pickSubject, subjectStatus } from './subject'
+import type { SubjectClick } from '@shared/subject'
 import { cancelMotionBlur, motionBlur } from './motionBlur'
+import { cancelStabilize, stabilize, stabilizeSupport } from './stabilize'
 import { cancelTracking, trackRegion, type TrackRequest } from './tracking'
-import type { MotionBlurSettings } from '@shared/types'
+import type { ExportSettings, MediaAsset, MotionBlurSettings, StabilizeLevel, SubjectCutout } from '@shared/types'
 import type { MattingModelId } from '@shared/ipc'
 import { cacheRoot, cacheUsage, cleanCache, protectedSourcesFor } from './cache'
 import { autoRelink, findMissing } from './relink'
-import { exportProject, extractAudio } from './export'
+import { abortExportOnQuit, cancelExport, exportProject, exportTarget, extractAudio } from './export'
+import { cancelCleanAudio, cleanAudio } from './audioCleanup'
+import { detectBeatsInFile } from './beats'
+import { installMicPermission, microphoneAccess, saveVoiceover } from './voiceover'
+import type { CleanupSettings } from '@shared/audioCleanup'
 import { overlayBegin, overlayBlank, overlayDiscard, overlayFrame, overlayPattern } from './textOverlay'
 import { handleMediaRequest } from './mediaProtocol'
 import { FILE_EXTENSION, type Project } from '@shared/types'
@@ -89,6 +98,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   protocol.handle(MEDIA_SCHEME, handleMediaRequest)
+  installMicPermission({ devServerUrl: VITE_DEV_SERVER_URL, indexFile: path.join(__dirname, '../../dist/index.html') })
   createWindow()
 })
 
@@ -113,6 +123,16 @@ ipcMain.handle('media:openDialog', async () => {
   return result.canceled ? [] : result.filePaths
 })
 
+/** Adjust → LUT → Import: .cube / .3dl colour lookup tables. */
+ipcMain.handle('lut:openDialog', async () => {
+  if (!win) return []
+  const result = await dialog.showOpenDialog(win, {
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'LUT', extensions: ['cube', '3dl'] }]
+  })
+  return result.canceled ? [] : result.filePaths
+})
+
 /** Reveals a media file in Finder ("Open file location"). */
 ipcMain.handle('media:showInFolder', async (_e, filePath: string) => {
   shell.showItemInFolder(filePath)
@@ -124,6 +144,16 @@ ipcMain.handle('media:compoundPath', async () => {
   const dir = path.join(app.getPath('userData'), 'Compound clips')
   await fs.mkdir(dir, { recursive: true })
   return path.join(dir, `compound-${new Date().toISOString().replace(/[:.]/g, '-')}.mp4`)
+})
+
+/** "Create compound clip" on a text: the text rendered to a transparent PNG (by the renderer),
+ *  saved beside the other compound clips. */
+ipcMain.handle('media:saveCompoundImage', async (_e, data: Uint8Array) => {
+  const dir = path.join(app.getPath('userData'), 'Compound clips')
+  await fs.mkdir(dir, { recursive: true })
+  const file = path.join(dir, `text-${new Date().toISOString().replace(/[:.]/g, '-')}.png`)
+  await fs.writeFile(file, Buffer.from(data))
+  return file
 })
 
 /** "Extract audio": the file's audio track as a standalone .m4a, for the media bin. */
@@ -173,6 +203,9 @@ ipcMain.handle('caption:transcribe', async (e, sources: CaptionSource[], languag
   })
 })
 
+ipcMain.handle('subtitles:open', async () => (win ? openSubtitleFile(win) : null))
+ipcMain.handle('subtitles:save', async (_e, defaultName: string, format: SubtitleFormat, content: string) => (win ? saveSubtitleFile(win, defaultName, format, content) : null))
+
 ipcMain.handle('caption:cancel', async () => {
   cancelCaptions()
 })
@@ -189,6 +222,7 @@ ipcMain.handle('tracking:cancel', async () => {
 })
 
 app.on('will-quit', () => stopCaptionWorker())
+app.on('will-quit', abortExportOnQuit)
 
 ipcMain.handle('background:status', async () => {
   return backgroundStatus()
@@ -198,8 +232,25 @@ ipcMain.handle('background:download', async (_e, model: MattingModelId) => {
   return downloadBackgroundModel(model, (ratio) => win?.webContents.send('background:progress', ratio))
 })
 
+ipcMain.handle('background:popCutout', async (_e, filePath: string, time: number, color?: MediaAsset['color']) => popCutout(filePath, time, color))
+
 ipcMain.handle('background:remove', async (_e, filePath: string, model: MattingModelId) => {
   return removeBackground(filePath, model, (ratio) => win?.webContents.send('background:progress', ratio))
+})
+
+// Click a subject to keep or remove it (subject.ts).
+const subjectProgress = (e: Electron.IpcMainInvokeEvent) => (ratio: number) => {
+  if (!e.sender.isDestroyed()) e.sender.send('subject:progress', ratio)
+}
+ipcMain.handle('subject:status', async () => subjectStatus())
+ipcMain.handle('subject:download', async (e) => downloadSubjectModel(subjectProgress(e)))
+ipcMain.handle('subject:pick', async (_e, filePath: string, time: number, clicks: SubjectClick[]) => pickSubject(filePath, time, clicks))
+ipcMain.handle('subject:endPick', async () => endSubjectPick())
+ipcMain.handle('subject:cutOut', async (e, filePath: string, cutout: SubjectCutout) => cutOutSubject(filePath, cutout, subjectProgress(e)))
+ipcMain.handle('subject:cancel', async () => cancelSubject())
+app.on('will-quit', () => {
+  endSubjectPick()
+  cancelSubject()
 })
 
 ipcMain.handle('motionBlur:run', async (_e, filePath: string, settings: MotionBlurSettings) => {
@@ -209,6 +260,25 @@ ipcMain.handle('motionBlur:run', async (_e, filePath: string, settings: MotionBl
 ipcMain.handle('motionBlur:cancel', async () => {
   cancelMotionBlur()
 })
+
+// Sound clean-up bakes (audioCleanup.ts), beat detection (beats.ts) and voiceovers (voiceover.ts).
+ipcMain.handle('audio:clean', async (e, jobId: string, filePath: string, settings: CleanupSettings) => {
+  return cleanAudio(jobId, filePath, settings, (ratio) => {
+    if (!e.sender.isDestroyed()) e.sender.send('audio:cleanProgress', jobId, ratio)
+  })
+})
+ipcMain.handle('audio:cancelClean', async (_e, jobId: string) => cancelCleanAudio(jobId))
+ipcMain.handle('audio:beats', async (_e, filePath: string, start: number, end: number) => detectBeatsInFile(filePath, start, end))
+ipcMain.handle('voiceover:access', async () => microphoneAccess())
+ipcMain.handle('voiceover:save', async (_e, data: Uint8Array) => saveVoiceover(data))
+
+ipcMain.handle('stabilize:support', async () => stabilizeSupport())
+ipcMain.handle('stabilize:run', async (e, filePath: string, level: StabilizeLevel) => {
+  return stabilize(filePath, level, (ratio) => {
+    if (!e.sender.isDestroyed()) e.sender.send('stabilize:progress', ratio)
+  })
+})
+ipcMain.handle('stabilize:cancel', async () => cancelStabilize())
 
 ipcMain.handle('project:saveDialog', async (_e, defaultName: string) => {
   if (!win) return null
@@ -366,7 +436,23 @@ ipcMain.handle('export:dialog', async (_e, defaultName: string) => {
   return result.canceled || !result.filePath ? null : result.filePath
 })
 
-ipcMain.handle('export:run', async (_e, project: Project, outputPath: string, overlayId?: string, range?: { start: number; end: number }) => {
+// Export dialog: folder choice, name check and Cancel.
+ipcMain.handle('export:defaultFolder', async () => {
+  for (const name of ['videos', 'documents', 'home'] as const) {
+    const dir = app.getPath(name)
+    if (fsSync.existsSync(dir)) return dir
+  }
+  return app.getPath('home')
+})
+ipcMain.handle('export:chooseFolder', async (_e, current: string) => {
+  if (!win) return null
+  const result = await dialog.showOpenDialog(win, { defaultPath: current || undefined, buttonLabel: 'Choose', properties: ['openDirectory', 'createDirectory'] })
+  return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
+})
+ipcMain.handle('export:target', async (_e, folder: string, name: string, ext: string) => exportTarget(folder, name, ext))
+ipcMain.handle('export:cancel', async () => cancelExport())
+
+ipcMain.handle('export:run', async (_e, project: Project, outputPath: string, overlayId?: string, range?: { start: number; end: number }, settings?: ExportSettings) => {
   const pattern = overlayId ? overlayPattern(overlayId) : null
   try {
     return await exportProject(
@@ -376,7 +462,8 @@ ipcMain.handle('export:run', async (_e, project: Project, outputPath: string, ov
         win?.webContents.send('export:progress', progress)
       },
       pattern ? { pattern, fps: project.canvas.fps } : undefined,
-      range
+      range,
+      settings
     )
   } finally {
     if (overlayId) void overlayDiscard(overlayId)

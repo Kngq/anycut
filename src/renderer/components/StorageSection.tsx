@@ -13,7 +13,9 @@ const LABELS: Record<keyof CacheUsage['kinds'], string> = {
   waveforms: 'Waveforms',
   mediainfo: 'Media info',
   mattes: 'Background removals',
-  motionblur: 'Motion blur'
+  motionblur: 'Motion blur',
+  audio: 'Cleaned-up audio',
+  stabilized: 'Stabilized video'
 }
 
 function formatBytes(n: number): string {

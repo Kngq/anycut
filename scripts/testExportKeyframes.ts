@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process'
+import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import ffmpegPath from 'ffmpeg-static'
 import { buildFfmpegPlan, planToFfmpegArgs } from '../src/shared/ffmpegGraph'
 import { createEmptyProject, defaultTransform, type MediaAsset, type MediaClip, type Clip } from '../src/shared/types'
 
-const WORKDIR = process.env.ANYCUT_TEST_DIR || '/private/tmp/claude-501/-Users-kng-projects-anycut/993c10e2-d160-482e-8f31-fca3d9b87e21/scratchpad/export-test-keyframes'
+const WORKDIR = process.env.ANYCUT_TEST_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'anycut-keyframes-'))
 fs.mkdirSync(WORKDIR, { recursive: true })
 
 function run(args: string[], label: string) {
@@ -137,8 +138,18 @@ const textClip: Clip = {
 }
 textTrack.clips = [textClip]
 
+// The app draws text itself and hands ffmpeg a PNG sequence, fades included, so the test does the
+// same: a white block with the clip's opacity stands in for the text. It sits below the badge,
+// which is sampled at the centre. (ffmpeg's drawtext isn't used by the app, and the Linux
+// ffmpeg-static lacks it.)
+const textFrames = path.join(WORKDIR, 'text-%06d.png')
+run(
+  ['-y', '-f', 'lavfi', '-i', 'color=c=black:size=320x240:rate=30:duration=6', '-vf', "format=rgba,geq=r=255:g=255:b=255:a='255*between(X,100,220)*between(Y,190,220)*clip(min(T,6-T),0,1)'", '-start_number', '0', textFrames],
+  'generate text frames'
+)
+
 // ---- Build + run the real export plan ----
-const plan = buildFfmpegPlan(project)
+const plan = buildFfmpegPlan(project, { textOverlay: { pattern: textFrames, fps: 30 } })
 console.log('\nfilter_complex:\n', plan.filterComplex)
 
 const outputPath = path.join(WORKDIR, 'output.mp4')
@@ -171,6 +182,13 @@ const afterFade = samplePixel(outputPath, 160, 120, 2.5)
 const isLimeish = (rgb: [number, number, number]) => rgb[1] > 150 && rgb[0] < 150
 console.log(`\noverlay fade-in: before ${beforeFade}, after ${afterFade} (expect after to be lime-ish)`)
 if (!isLimeish(afterFade)) throw new Error(`expected a lime-ish overlay pixel at (160,120) once faded/scaled in, got ${afterFade}`)
+
+// (c) Text layer: see-through at the start, solid white in the middle.
+const textStart = samplePixel(outputPath, 160, 205, 0.05)
+const textMiddle = samplePixel(outputPath, 160, 205, 3)
+const isWhite = (rgb: [number, number, number]) => rgb.every((v) => v > 235)
+console.log(`\ntext layer fade: start ${textStart}, middle ${textMiddle} (expect only the middle white)`)
+if (isWhite(textStart) || !isWhite(textMiddle)) throw new Error(`text layer did not fade in: start ${textStart}, middle ${textMiddle}`)
 
 const stat = fs.statSync(outputPath)
 console.log(`\nOutput written: ${outputPath} (${(stat.size / 1024).toFixed(1)} KB)`)

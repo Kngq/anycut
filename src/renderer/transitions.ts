@@ -1,4 +1,7 @@
 import type { TransitionType } from '@shared/types'
+import { drawPlateTransition } from './plateTransitions'
+import { drawPopshots, type PopLayers } from './popshots'
+import { drawShutter } from './shutterTransition'
 
 /**
  * Canvas-2D renderers for each transition type, so the live preview matches what the exporter
@@ -44,7 +47,9 @@ export function compositeTransition(
   type: TransitionType,
   p: number,
   w: number,
-  h: number
+  h: number,
+  /** Popshots only: its cut-out still, once there is one. */
+  pop: PopLayers | null = null
 ): void {
   p = Math.min(Math.max(p, 0), 1)
   switch (type) {
@@ -147,6 +152,17 @@ export function compositeTransition(
       ctx.restore()
       return
     }
+    case 'popshots':
+      drawPopshots(ctx, a, b, pop, p, w, h)
+      return
+    case 'filmFlare':
+    case 'filmErase':
+    case 'paperBall':
+      drawPlateTransition(ctx, type, a, b, p, w, h)
+      return
+    case 'shutter':
+      drawShutter(ctx, a, b, p, w, h)
+      return
     case 'crossfade':
     default:
       ctx.drawImage(a, 0, 0)

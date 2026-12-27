@@ -150,6 +150,8 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
   setFont(baseSize)
   const space = ctx.measureText(' ').width
   const maxLineWidth = width * 0.9
+  // A plain caption too long for the canvas (an imported one, say) wraps instead of running off it.
+  const wrapPlain = !clip.look && !!clip.caption && ctx.measureText(page.words.map((w) => display(w.text)).join(' ')).width > width
   const lines: Placed[][] = []
   let line: Placed[] = []
   let lineWidth = 0
@@ -159,8 +161,8 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
     const text = display(word.text)
     const w = ctx.measureText(text).width
     const byCount = look.wordsPerLine ? line.length >= look.wordsPerLine : false
-    // Plain text keeps its old single-line behaviour; templated text wraps to the canvas.
-    const byWidth = clip.look ? line.length > 0 && lineWidth + space + w > maxLineWidth : false
+    // Other plain text keeps its old single-line behaviour; templated text wraps to the canvas.
+    const byWidth = clip.look || wrapPlain ? line.length > 0 && lineWidth + space + w > maxLineWidth : false
     if (line.length > 0 && (byCount || byWidth)) {
       lines.push(line)
       line = []
@@ -215,7 +217,9 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
   const cx = x0 + blockW / 2
   const cy = y0 + blockH / 2
   ctx.translate(cx + pose.dx * baseSize, cy + pose.dy * baseSize)
-  if (pose.rotation) ctx.rotate((pose.rotation * Math.PI) / 180)
+  // The clip's own rotation (keyframed or static), then the text animation's.
+  const turn = (tf.rotation ?? clip.transform.rotation ?? 0) + (pose.rotation ?? 0)
+  if (turn) ctx.rotate((turn * Math.PI) / 180)
   ctx.scale(sx, sy)
   ctx.translate(-cx, -cy)
   ctx.textBaseline = 'top'

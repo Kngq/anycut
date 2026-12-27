@@ -213,15 +213,7 @@ export function compositeFilter(opts: { fps: Rational; width: number; height: nu
 export function sourceOverrideFiles(o: SourceOverride | undefined): string[] {
   if (!o) return []
   const out = [o.path, o.previewPath ?? ''].filter(Boolean)
-  return [...out, ...sourceOverrideFiles(o.motionBlur?.base)]
-}
-
-/** The file a new motion-blur bake should read: the override underneath an existing motion blur
- *  (so re-applying with new settings doesn't stack blurs), else the current override (e.g. the
- *  background-removed bake, keeping its alpha), else the asset itself. */
-export function motionBlurInput(override: SourceOverride | undefined, assetPath: string): { path: string; base?: SourceOverride } {
-  const base = override?.kind === 'motionBlur' ? override.motionBlur?.base : override
-  return { path: base?.path ?? assetPath, base }
+  return [...out, ...sourceOverrideFiles(o.motionBlur?.base ?? o.stabilize?.base)]
 }
 
 /** ffmpeg `-progress` key=value lines → output time in seconds (null if absent). */

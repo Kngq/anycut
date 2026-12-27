@@ -48,12 +48,20 @@ describe('resolveDrop — effects', () => {
     expect(resolveDrop(p, { kind: 'effect', type: 'blur' }, at(p, 'video2', 2))).toEqual({ kind: 'attach', clipId: 'o1' })
   })
 
-  it('rejects empty space, audio and text, with a reason', () => {
+  it('becomes a layer over everything on free space: an empty stretch of an overlay row, a text row, above the rows', () => {
+    const p = project()
+    const place = { trackId: null, start: 5, duration: 3 }
+    expect(resolveDrop(p, { kind: 'effect', type: 'blur' }, at(p, 'video2', 5))).toEqual({ kind: 'layer', ...place })
+    expect(resolveDrop(p, { kind: 'effect', type: 'blur' }, at(p, 'text', 1))).toEqual({ kind: 'layer', ...place, start: 1 })
+    expect(resolveDrop(p, { kind: 'effect', type: 'blur' }, { trackId: null, time: 5, pxPerSecond: 100 })).toEqual({ kind: 'layer', ...place })
+  })
+
+  it('rejects audio and anything past the end of the video, with a reason', () => {
     const p = project()
     for (const r of [
-      resolveDrop(p, { kind: 'effect', type: 'blur' }, at(p, 'video2', 5)),
       resolveDrop(p, { kind: 'effect', type: 'blur' }, at(p, 'audio', 1)),
-      resolveDrop(p, { kind: 'effect', type: 'blur' }, at(p, 'text', 1))
+      resolveDrop(p, { kind: 'effect', type: 'blur' }, at(p, 'video', 9)),
+      resolveDrop(p, { kind: 'transition', type: 'crossfade' }, { trackId: null, time: 4, pxPerSecond: 100 })
     ]) {
       expect(r.kind).toBe('reject')
       expect(r.kind === 'reject' && r.reason.length).toBeGreaterThan(0)

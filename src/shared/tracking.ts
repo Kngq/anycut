@@ -17,8 +17,9 @@
  * Boxes are stored in the tracked video's own frame (0..1, top-left origin) against SOURCE time,
  * so speed changes, trims and later moves/scales of the video all carry the text correctly.
  */
-import { interpolateTransform, isFullCrop, sourceTimeFor, type MediaClip, type Project, type TextClip } from './types'
-import { animatedTransformCached } from './animations'
+import { interpolateTransform, isFullCrop, sourceTimeFor, type ClipTransform, type MediaClip, type Project, type TransformKeyframe } from './types'
+import { easedSampleTimes } from './keyframes'
+import { animatedTransform, animatedTransformCached } from './animations'
 
 export interface NormBox {
   x: number
@@ -170,7 +171,7 @@ export function frameToCanvas(
   let dx = (u * frameW - (c.x + c.w / 2) * frameW) * fit
   const dy = (v * frameH - (c.y + c.h / 2) * frameH) * fit
   if (clip.transform.flipH) dx = -dx
-  const rot = ((clip.transform.rotation ?? 0) * Math.PI) / 180
+  const rot = ((tf.rotation ?? clip.transform.rotation ?? 0) * Math.PI) / 180
   const rx = dx * Math.cos(rot) - dy * Math.sin(rot)
   const ry = dx * Math.sin(rot) + dy * Math.cos(rot)
   return { x: canvasW * tf.x + rx, y: canvasH * tf.y + ry, k: frameW * fit }
@@ -214,13 +215,14 @@ export function findMediaClip(project: Project, clipId: string): MediaClip | nul
   return null
 }
 
-/** Where the tracked object is at timeline time t (and at the reference), for a text clip. */
+/** Where the tracked object is at timeline time t (and at the reference), for a tracked text or
+ *  image clip. */
 export function trackedObjectAt(
   project: Project,
-  text: TextClip,
+  follower: { tracking?: TextTracking },
   t: number
 ): { ref: { x: number; y: number }; cur: { x: number; y: number }; scale: number } | null {
-  const tr = text.tracking
+  const tr = follower.tracking
   if (!tr || tr.samples.length === 0) return null
   const video = findMediaClip(project, tr.clipId)
   if (!video) return null
@@ -234,4 +236,100 @@ export function trackedObjectAt(
   const cur = frameToCanvas(video, tr.frameW, tr.frameH, W, H, local, box.x + box.w / 2, box.y + box.h / 2)
   const scale = Math.sqrt(area(box) / area(tr.box)) * (cur.k / Math.max(1e-6, ref.k))
   return { ref, cur, scale }
+}
+
+const r6 = (v: number) => Math.round(v * 1e6) / 1e6
+
+/** Ramer–Douglas–Peucker on keyframes over x / y / scale, so a tracked path stays a short
+ *  ffmpeg expression. `tol` is in canvas fractions (and scale units). */
+function simplifyPath(kfs: TransformKeyframe[], tol: number): TransformKeyframe[] {
+  if (kfs.length <= 2) return kfs
+  const keep = new Uint8Array(kfs.length)
+  keep[0] = 1
+  keep[kfs.length - 1] = 1
+  const stack: [number, number][] = [[0, kfs.length - 1]]
+  while (stack.length) {
+    const [a, b] = stack.pop()!
+    const A = kfs[a]
+    const B = kfs[b]
+    const span = B.time - A.time
+    let worst = -1
+    let worstErr = tol
+    for (let i = a + 1; i < b; i++) {
+      const P = kfs[i]
+      const k = span > 0 ? (P.time - A.time) / span : 0
+      const err = Math.max(
+        Math.abs(A.x + (B.x - A.x) * k - P.x),
+        Math.abs(A.y + (B.y - A.y) * k - P.y),
+        Math.abs(A.scale + (B.scale - A.scale) * k - P.scale) * 0.5,
+        Math.abs(A.opacity + (B.opacity - A.opacity) * k - P.opacity) * 0.1,
+        // 0.1 degree of rotation counts like a quarter pixel at 1080p.
+        Math.abs((A.rotation ?? 0) + ((B.rotation ?? 0) - (A.rotation ?? 0)) * k - (P.rotation ?? 0)) * 0.001
+      )
+      if (err > worstErr) {
+        worstErr = err
+        worst = i
+      }
+    }
+    if (worst >= 0) {
+      keep[worst] = 1
+      stack.push([a, worst], [worst, b])
+    }
+  }
+  return kfs.filter((_, i) => keep[i])
+}
+
+/**
+ * A tracked image's transform with the tracking baked in as keyframes (clip-local seconds), the
+ * way animations are baked (shared/animations.ts): the clip centre keeps its offset from the
+ * object (scaled with it when Distance is on) and its scale follows the object's size when Scale
+ * is on. Preview and export both use this, so they agree. Untracked clips get their animated
+ * transform unchanged.
+ */
+export function trackedTransform(project: Project, clip: MediaClip): ClipTransform {
+  const base = animatedTransform(clip)
+  const tr = clip.tracking
+  if (!tr || tr.samples.length === 0 || !findMediaClip(project, tr.clipId)) return base
+  const { width: W, height: H, fps } = project.canvas
+  const D = clip.duration
+  const step = 1 / Math.max(1, Math.min(60, fps || 30))
+  const times = new Set<number>([0, D])
+  for (let t = step; t < D; t += step) times.add(r6(t))
+  for (const k of base.keyframes ?? []) if (k.time >= 0 && k.time <= D) times.add(r6(k.time))
+  for (const t of easedSampleTimes(base.keyframes, D)) times.add(r6(t))
+  const keyframes: TransformKeyframe[] = []
+  for (const time of [...times].sort((a, b) => a - b)) {
+    const b = interpolateTransform(base, time)
+    const turn = b.rotation !== undefined ? { rotation: r6(b.rotation) } : {}
+    const obj = trackedObjectAt(project, clip, clip.start + Math.min(time, Math.max(0, D - 1e-4)))
+    if (!obj) {
+      keyframes.push({ time, x: b.x, y: b.y, scale: b.scale, opacity: b.opacity, ...turn })
+      continue
+    }
+    const k = tr.distance ? obj.scale : 1
+    keyframes.push({
+      time,
+      x: r6((obj.cur.x + (b.x * W - obj.ref.x) * k) / W),
+      y: r6((obj.cur.y + (b.y * H - obj.ref.y) * k) / H),
+      scale: r6(Math.max(0.02, b.scale * (tr.scale ? obj.scale : 1))),
+      opacity: r6(b.opacity),
+      ...turn
+    })
+  }
+  return { ...clip.transform, keyframes: simplifyPath(keyframes, 0.25 / Math.max(W, H)) }
+}
+
+const trackedCache = new WeakMap<MediaClip, { video: MediaClip | null; W: number; H: number; fps: number; tf: ClipTransform }>()
+
+/** The transform a media clip is drawn with: animations baked in, plus motion tracking. Memoized
+ *  per clip object and the tracked video clip (both immutable in the store). */
+export function clipTransform(project: Project, clip: MediaClip): ClipTransform {
+  if (!clip.tracking) return animatedTransformCached(clip)
+  const video = findMediaClip(project, clip.tracking.clipId)
+  const { width: W, height: H, fps } = project.canvas
+  const hit = trackedCache.get(clip)
+  if (hit && hit.video === video && hit.W === W && hit.H === H && hit.fps === fps) return hit.tf
+  const tf = trackedTransform(project, clip)
+  trackedCache.set(clip, { video, W, H, fps, tf })
+  return tf
 }

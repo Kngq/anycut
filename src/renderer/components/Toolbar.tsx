@@ -1,9 +1,10 @@
+import { firstTrackFor } from '@shared/mediaDrop'
 import { useProjectStore } from '../state/projectStore'
 import { loadOpenedProject, saveProject } from '../projectIO'
 import { ASPECT_PRESETS, aspectPresetFor } from '@shared/types'
-import { runExport, useExportStatus } from '../export/runExport'
+import { cancelRunningExport, useExportStatus } from '../export/runExport'
+import { useExportDialog } from './ExportDialog'
 import logoUrl from '../assets/logo.png'
-import { pushMediaError, useToastStore } from '../state/toastStore'
 
 export default function Toolbar({ onGoHome }: { onGoHome: () => void }) {
   const project = useProjectStore((s) => s.project)
@@ -16,6 +17,7 @@ export default function Toolbar({ onGoHome }: { onGoHome: () => void }) {
   const exporting = useExportStatus((s) => s.running)
   const exportState = useExportStatus((s) => s.progress)
   const exportLabel = useExportStatus((s) => s.label)
+  const cancelling = useExportStatus((s) => s.cancelling)
 
   async function handleNew() {
     if (dirty && !confirm('Discard unsaved changes and start a new project?')) return
@@ -42,24 +44,8 @@ export default function Toolbar({ onGoHome }: { onGoHome: () => void }) {
     await saveProject(true)
   }
 
-  async function handleExport() {
-    const path = await window.api.exportDialog(project.name)
-    if (!path) return
-    const result = await runExport(project, path, 'Export')
-    const toast = useToastStore.getState().push
-    if (!result.ok) {
-      pushMediaError(`Export failed: ${result.error}`, 12000)
-      return
-    }
-    // Tell the user it's done and where it went (CapCut shows a finished card with "Open folder").
-    const saved = result.outputPath ?? path
-    const name = saved.split(/[\\/]/).pop() ?? saved
-    const where = navigator.platform.toLowerCase().includes('mac') ? 'Show in Finder' : 'Show in folder'
-    toast('success', `Video exported: "${name}" was saved.`, 12000, { label: where, run: () => void window.api.showInFolder(saved) })
-  }
-
   function addText() {
-    const textTrack = project.tracks.find((t) => t.type === 'text')
+    const textTrack = firstTrackFor(project, 'text')
     if (textTrack) addTextClipToTrack(textTrack.id, playhead)
   }
 
@@ -104,10 +90,13 @@ export default function Toolbar({ onGoHome }: { onGoHome: () => void }) {
           <div className="progress-bar">
             <div className="progress-bar-fill" style={{ width: `${Math.round(exportState.ratio * 100)}%` }} />
           </div>
+          <button onClick={cancelRunningExport} disabled={cancelling} title="Stop and delete the unfinished file">
+            {cancelling ? 'Canceling…' : 'Cancel'}
+          </button>
         </>
       )}
-      <button className="btn-primary" onClick={handleExport} disabled={exporting}>
-        Export MP4
+      <button className="btn-primary" onClick={() => useExportDialog.getState().show()} disabled={exporting} title="Choose a format and export the project">
+        Export
       </button>
     </div>
   )

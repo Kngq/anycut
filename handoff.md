@@ -655,8 +655,6 @@ when the block is at least 20 px wide, sits above the clips (z 6/7), and has tri
   IMG_1328) and were dropped as past the clip end. `captionWorker.ts` patches `_extract_token_timestamps`
   (halves num_frames like the Python impl), falls back to phrase timestamps when alignment still looks broken,
   and clamps word times. Known: "Detect automatically" still defaults to English inside transformers.js.
-- Known pre-existing failure: `scripts/testExportKeyframes.ts` (keyframed overlay fade pixel check) fails with
-  or without the new Rec.709 output step.
 - **Timeline row order (CapCut layout)**: `src/shared/trackOrder.ts` `displayTracks()` shows text/caption
   tracks at the top (last-drawn highest), overlay video tracks, the main video track, then audio. Display only:
   `project.tracks` order still drives compositing. Text rows are compact 36px strips (`TEXT_ROW_HEIGHT`).
@@ -685,6 +683,13 @@ when the block is at least 20 px wide, sits above the clips (z 6/7), and has tri
   - The final output scale now states `in_color_matrix=bt709`.
   - The `freecut-media://` protocol sends `Access-Control-Allow-Origin: *`, and media elements load with `crossOrigin=anonymous`. Without both, the dev renderer can't read frames back for WebGL or canvas.
 - **Test:** `scripts/testExportFilters.ts` checks each exported colour against the preview LUT; all 15 are within 6/255.
+- **More filters (2026-12-26):** 39 added (54 total) and 5 new categories: Portrait, Scenery, Food, Night, B&W. CapCut's cache now holds about 19 downloaded filters (`Cache/effect/<id>`, names in `Cache/ressdk_db/*/rp.db` → `http_cache`). They were studied only for which adjustments they use: separate skin and background grades, per-hue saturation, tinted mids/highlights, plus sharpen/glow/noise. The values in `filters.ts` are anycut's own; no CapCut tables or shaders are in the repo. `skinSafe()` does the skin/scene split by colour, not by person detection.
+- **Film Negative** and **B&W Negative** (Retro) follow CapCut's two negative filters, as formulas fitted to their
+  measured colours. CapCut's teal one also keeps skin un-inverted with a skin model; a colour test for skin looked
+  blotchy, so ours inverts everything. **Negative** is a plain colour inversion.
+- **Dream Silk, Blooming Fields, Silk + Fields (2026-12-26):** rebuilt from the reel's before/after, since CapCut had not downloaded either one on this Mac. The reel only shows both applied together, so the split between the two is a judgement. They add a new filter finish, `glow` (blur sigma 2 % of height, screened on before the LUT), in both `filterRenderer.ts` and `clipFilterChain`.
+- **Retro Halftone (2026-12-26):** from a screenshot of a DaVinci look. New finish `halftone`: a 45° dot screen (`halftoneMask`, spacing 0.65 % of the clip's shorter side) that scales the picture's own colours.
+- The None tile in Filters has no picture. Effects also has a None card, which clears all effects in one undo step (`src/renderer/clearEffects.ts`).
 
 ## Preview black flashes (2026-11-22)
 
@@ -804,7 +809,148 @@ Measured in the app (1080p, GOP 250): reversed 43% → 0% black frames, curve 7%
 ## Cuts in preview with phone 4K footage (2026-11-22)
 
 - **Change kept:** videos larger than 1080p now get a 720p H.264 preview proxy (`planProxy` takes width/height), and all proxies use `-g 30`. This removed the decoder ramp-up drops after every cut with 4K HEVC (a 0.17 s frame gap plus 5 dropped frames → none) and makes seeking lighter. Export still reads the originals.
-- **Still open:** a clip WITH an audio track freezes on its first frame for ~0.25-0.28 s after a cut, while play() waits for the audio output. Tried without success:
-  - Pre-rolling the next clip early: this fixes the cut, but the frame-delivery behaviour then halves the displayed frame rate for ~1 s, through both `requestVideoFrameCallback` and unseen playback.
-  - Pre-rolling at playbackRate 1/16: the stall moves to the rate change.
-- **Likely real fix:** a WebCodecs decode path, or driving the timeline clock from the active element during playback. Measured with `scratchpad cut*.js` (canvas-hash change counts vs element currentTime).
+- **Fixed (2026-12-26): the 0.15-0.25 s freeze after each cut** for clips with sound. Each element playing its sound directly opened its own audio output on `play()`, and its picture waited for the output's delay (about 0.2 s on Khanh's Bluetooth headphones). Now, in `Preview.tsx`:
+  - All timeline sound goes through one shared, already running `AudioContext` (`audioGain`). It is suspended after 60 s without playback.
+  - The picture comes from a muted `<video>`, told to play 45 ms before its cut (`VIDEO_START_LEAD`). The sound comes from the clip's own `<audio>` element.
+  - Web Audio ignores the output's delay, so the sound runs ahead of the playhead by that delay (`soundLead`, `soundT`), and the playhead waits that long after a press on play. **Don't play a routed `<video>`'s own sound:** it comes out late by the output delay (0.2 s measured).
+  - Measured on the headphones with test footage: longest hold after a cut 34-84 ms (was 150-200), sound within about 15 ms of the picture. Not tried on real speakers, only with a faked small delay.
+- Tried earlier without success: pre-rolling the next clip by the whole stall (halves the displayed frame rate for ~1 s), and pre-rolling at playbackRate 1/16 (the stall moves to the rate change).
+
+## Shutter transition (2026-12-26)
+
+- Built from a tutorial reel Khanh sent (slow-shutter footage, Add blending on both ends, a one-frame black and white hit, a 20-frame zoom blur keyframed 0 → 0.4 → 0). Here it is one card, "Shutter", with nothing to shoot: the smear is made from the two clips themselves plus our own light-trail plate.
+- `src/shared/shutter.ts` holds the timing and the export filtergraph; `src/renderer/shutterTransition.ts` draws the same steps in Canvas 2D. **Change them together.** Preview and export frames matched at 37-43 dB PSNR.
+- It is the only transition that doesn't use `xfade`: the overlap is cut out with frame-exact trims, processed, and joined back on. `scripts/testExportShutter.ts` checks frame counts and the look of each step; `shutter.test.ts` checks the timing.
+- `resources/effects/shutter-streaks.png` is generated by `scripts/genShutterStreaks.mjs`.
+- New Shutter transitions are 0.8 s (`defaultTransitionSeconds`), others stay at 0.5 s. Much below 0.6 s at 24 fps, some of the five burst steps get no frame.
+- On a letterboxed clip the light trails also cross the black bars.
+
+## CapCut feature sets: motion and layering, captions and audio, export (2026-12-26)
+
+**Keyframes**
+- `src/shared/keyframes.ts` has the maths for transform and volume keyframes (easing on the segment after a keyframe), used by preview and export. `state/keyframeStore.ts` does the edits; read values at the playhead with `transformAt`, not from `clip.transform` directly.
+- Khanh wants keyframes edited by hand on the preview and timeline, not with side-panel controls. K or the diamond under the preview adds one. The preview draws the path with a dot per keyframe (`shared/motionPath.ts`, `MotionPathOverlay.tsx`): drag a dot to move that keyframe. Right-click a dot or a timeline diamond for easing and delete (`KeyframeMenu.tsx`). Volume: double-click the line for a point, drag it any way. The side panel only shows values at the playhead.
+- Split, trim, speed, reverse, merge and freeze frames carry the keyframes along. Keyframes trimmed off stay outside the clip, so the motion doesn't change.
+
+**Green screen, masks, blend modes**
+- A clip with any of these, or an overlay with effects, is drawn on its own layer first (`renderer/clipLayer.ts`; export: `shared/layerGraph.ts`). An overlay's effects no longer touch the video under it.
+- `setClipLook` sets all three. Blend modes are for overlays only.
+- Known gaps: the Vignette effect's falloff differs a little between preview and export; a transparent picture alone on the main track exports the colours hidden in its transparent parts.
+
+**Captions and sound**
+- `.srt` / `.vtt` import, `.srt` / `.txt` export (`shared/subtitles.ts`, `renderer/subtitleIO.ts`). "Detect automatically" picks the spoken language with Whisper itself (`electron/main/languageDetect.ts`). Checked with the real models on computer voices in seven languages.
+- Noise reduction and even loudness are baked per source file into `Cache/audio`; the clip's own `audioCleanup.path` plays instead of the original sound.
+- Voiceovers are kept in `<userData>/Voiceovers`, not in the cache. `micPermission.ts` lets the page use the microphone and nothing else new.
+- Markers (M) and beats (right-click an audio clip) live in `project.markers`.
+
+**Export and stabilizing**
+- The export dialog's choices are saved in the project. ffmpeg writes to a temporary file that is renamed at the end.
+- Stabilize uses vidstab, or `deshake` where ffmpeg lacks it. Background removal, Stabilize and Motion blur can be combined: `planLayerChange` in `shared/stabilize.ts` decides what to bake again.
+- Every audio filter must be pushed after the `---- Audio` comment in `ffmpegGraph.ts`: audio-only export runs just that part.
+- The mix ends with `asetpts=N/SR/TB`. Without it, `amix` gave the sound impossible timestamps when a masked clip was in the project.
+
+## Export tests (2026-12-26)
+- `npm run test:export` runs every `scripts/testExport*.ts` plus `testStabilize.ts` (`scripts/runExportTests.mjs`) and exits 1 if any fails. Name a new script `testExport*.ts` and it's included. Add words to pick some (`-- Speed Tracks`), `--jobs 1` to go easier on the computer, and set `FFMPEG_BIN` to try another ffmpeg.
+- Tests with text pass a PNG sequence as `textOverlay`, as the app does. Don't rely on `drawtext`: the Linux ffmpeg lacks it.
+- The bundled ffmpeg differs per platform (Mac 9.1 without vidstab, Linux 7.0.2, Windows 6.1.1), so a pass on one isn't a pass on all. `release.yml` is meant to run the tests on each OS after `fetchFfmpeg.mjs`, before packaging.
+
+## Click a subject (2026-12-26)
+A simple take on DaVinci Resolve's Magic Mask, in the Inspector under Remove background. macOS 15+ only
+(Core ML); elsewhere the panel says why. One button, then on the preview: hover (red = what a click would
+pick), click dots or drag a rough outline, Whole / Just this part, Keep only this / Remove this.
+- **Model:** EdgeTAM (Meta, Apache-2.0), Core ML conversion, 54 MB, downloaded once with pinned SHA-256
+  into `<userData>/models/edgetam`. Runs on CPU + GPU. Apple's Vision supplies whole people and objects,
+  faces, hands, and crisp edges.
+- **Helper:** `native/subject/main.swift` → `native-bin/anycut-subject` (`prepare | pick | follow`; the
+  click syntax is at the top of the file). `pick` stays open while a frame is on screen; `follow` tracks.
+  A frame counts only if the tracker is sure; after a cut the subject must also match in colour. One
+  doubtful frame in a row still shows its best guess (fast hands).
+- **Hover:** a hover asks the helper for the selection *with* that click added, so the highlight is
+  exactly the click's result, and clicking applies it without asking again (`subjectStore.ts`,
+  `hoverAt`/`ask`). One question in flight, always about the latest pointer position; answers are kept
+  until the frame or selection changes.
+- **The bar sits below the picture,** over the play controls. Over the picture it hid part of the subject.
+- **Bake** (`electron/main/subject.ts`): follows from the picked frame both ways over the clip ± 1 s, then
+  writes ProRes 4444 + VP9 with alpha as the clip's `backgroundRemoved` layer. The files cover the whole
+  source so times keep matching, so a short clip from a long recording still pays for the full length
+  (2 s from a 51 s recording: 28 s at low priority). `sourceOverride.subject` stores the dots, so
+  "Pick again" and "Cut out the rest too" (clip trimmed longer) work.
+- **Limits:** someone very small in a wide shot after a cut stays empty; small fast parts have rougher edges.
+- **Test:** `npm run test:subject` (real model, helper and ffmpeg; a disc must be cut out on exactly the
+  right frames).
+
+## Muffled sound (2026-12-26)
+- Inspector > Audio > Muffle (one switch, one Strength slider), or right-click > Muffle sound for the whole selection. `clip.muffle` is the strength, 0..1.
+- From a reel Khanh sent (DaVinci Resolve: equalizer band 6 as a high cut at 300-600 Hz, shown at 370 and then 270). One 12 dB/octave low-pass; 50 % is 400 Hz, 64 % is the reel's 270 Hz (`shared/muffle.ts`).
+- Nothing is baked: the preview uses a Web Audio BiquadFilterNode between the clip's `<audio>` and its gain (`setMuffle` in Preview.tsx), export the matching ffmpeg `lowpass`. **Change them together.**
+- Export filters the source before trimming it, so a cut inside muffled music doesn't click.
+- To muffle only part of a clip, split it and muffle that part. `scripts/testExportMuffle.ts` checks the sound.
+
+## Effect layers, split screen, zoom blur (2026-12-26)
+
+**Effect layers** (`shared/effectLayers.ts`)
+- An effect dropped on a clip belongs to that clip. Dropped above the clips, or clicked with nothing selected, it becomes an `EffectClip` on an `'effect'` track and changes everything beneath it for as long as it lasts.
+- `project.tracks` order decides what a layer covers: every video track before it. Text is drawn last, so layers never touch it. Loop over `pictureTracks()` when drawing or exporting the picture. An effect track goes away with its last layer.
+- `clip.kind` has a third value now, `'effect'`: check for `'media'` or `'text'` rather than assuming one from "not the other".
+- After an `overlay`, a stream in ffmpeg ends on its last frame's own time, and a following `fps` drops that frame. Hence the padding in `applyEffectLayer` (`ffmpegGraph.ts`).
+
+**Split screen** (`shared/splitScreen.ts`)
+- Select two clips and press Split screen. The clips are cut to the time they share; what sticks out keeps the whole canvas.
+- `MediaClip.split` is the source of truth. `crop` and `transform` of such a clip are worked out from it after every edit (`settleSplits`, in the store's `applyTimelineRules`), so writing them directly has no effect. If one side is deleted, the other gets the whole canvas back.
+- Each picture reaches a few pixels past its side on purpose: export places on even pixels, and an exact fit left a black line at the edge.
+- The divider and its buttons are in `components/SplitScreen.tsx`. Dragging a picture pans inside its side, a corner zooms.
+
+**Zoom blur** (`shared/zoomBlur.ts`)
+- One effect, strongest halfway through the clip or layer. The Shutter transition uses the same passes.
+
+`scripts/testExportEffectLayers.ts` covers layers and split screens.
+
+## Stop motion (choppy) effect (2026-12-26)
+- From a reel Khanh sent: the picture sticks on a frame, then jumps, in uneven bursts (holds of about 5 frames,
+  then 1-3), over slow-shutter footage. Stop motion and that choppy shutter look are one effect, type `choppy`:
+  Randomness 0 and Smear 0 give plain, even stop motion. Text and sound carry on normally.
+- `src/shared/choppy.ts` works out the held frames from the effect's seed; preview (`renderer/choppyFrames.ts`)
+  and export both follow it. The seed is random for each clip, and the Shuffle button picks another
+  (`shuffle: true` on a param in `EFFECT_CATALOG` gives a button instead of a slider).
+- Smear averages the last few frames up to the held one (`tmix` in export). While paused, the preview shows the
+  held frame without smear; on an effect layer it shows the picture at the playhead, not the held one.
+- It holds the finished picture, so on the main track keyframed movement and other effects step along with it.
+  An overlay's own position keyframes stay smooth.
+- A two-input filter followed by `fps` loses the clip's last frame on ffmpeg 7.0 (Linux) but not on the Mac's 9.1,
+  so `choppySubgraph` pads and then cuts to the clip's frame count. A Mirror on a clip still loses it on 7.0.
+- `scripts/testExportChoppy.ts` checks every exported frame against `choppy.ts`.
+
+## Pixel stretch effect (2026-12-26)
+- From a line across the picture onwards, everything becomes the row or column of pixels there, pulled out into
+  streaks. Two controls: Direction (`options` on a param in `EFFECT_CATALOG` gives a row of buttons instead of a
+  slider) and Start. CapCut's effect of this name was the reference for the look; the code is our own.
+- `src/shared/pixelStretch.ts` holds the layout, the preview (`drawPixelStretch`) and the export
+  (`pixelStretchSubgraph`). A short lead-in squeezes the picture to a stop, which hides the seam at the line.
+- **Keep person in front** (`shared/personInFront.ts`, `renderer/personInFront.ts`) runs background removal
+  (People) and puts the cutout, muted, on a new track right above the clip or effect layer. It is an ordinary clip:
+  delete it to undo, and trims to one are not copied to the other. Other effects can use the button too; it is
+  shown for `pixelStretch` in `EffectFields` (`Inspector.tsx`).
+- To compare the preview with an export from a script, start Electron with
+  `--disable-backgrounding-occluded-windows`: a covered window stops drawing and the canvas keeps its old frame.
+
+## Popshots, Film flare, Paper ball, Film erase transitions (2026-12-26)
+- From a reel Khanh sent showing CapCut's Matte Popshots, Film Flare, Paper Ball and Film Erase. Rebuilt by eye from its frames; all artwork is drawn by `scripts/genTransitionPlates.mjs`, nothing is taken from CapCut.
+- **Film flare, Film erase, Paper ball** (`shared/plateTransitions.ts` + `renderer/plateTransitions.ts`): a sheet of drawn frames plays over the cut. Paper ball also shows the incoming clip, growing, through a hole. Frame counts in `PLATES` and in the generator must match.
+- **Popshots** (`shared/popshots.ts` + `renderer/popshots.ts`): the incoming clip's first frame, cut out around its subject, pops over the outgoing clip, then a white flash. `popCutout` in `electron/main/background.ts` makes the cut-out (people first, then any subject), cached under `Cache/mattes`. The preview asks for it when the transition is on the timeline, export makes it if missing. With nothing to cut out, the whole frame pops.
+- **Each has a preview and an export form: change them together.** `shared/cutSplice.ts` does the frame-exact splicing in export.
+- The cut-out still is tagged sRGB on purpose: with video gamma tags Chromium drew it darker than the clip.
+- Default lengths are CapCut's: 0.7, 0.4, 0.6 and 0.5 s. `scripts/testExportPlates.ts` checks frame counts and the look of the steps.
+
+## Move Track effect (2026-12-26)
+- Hollow boxes with `x,y` labels sit on whatever moves, about half with an X through them, over a trail, a teal tint
+  and VHS static. CapCut's effect of this name was the reference for the look; the code is our own. It has nine
+  adjustments. What Speed, Label color and Box size stand for in CapCut wasn't clear, so those are our reading.
+- `src/shared/moveTrack.ts` holds everything. Boxes come from a 96 px gray copy of the picture, compared with the one
+  from the previous placing. All but the trail and the loss of colour is one list of polygons that the preview fills on
+  the canvas and export writes to an `.ass` file for ffmpeg's `ass` filter.
+- Export runs ffmpeg twice when a project uses it: `buildFfmpegPlan(…, { moveTracks: 'probe' })` +
+  `moveTrackProbeArgs` write the small gray frames, and those go back in as `moveTracks` (`electron/main/export.ts`).
+  A plan built without them draws the effect without boxes.
+- Preview and export can place some boxes differently: they sample slightly different pixels, and the preview has
+  no earlier picture after a jump, when it marks the busiest parts instead. The trail only shows while playing.
+- Test: `npx tsx scripts/testExportMoveTrack.ts` (goes through the app's own export code).

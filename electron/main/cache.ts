@@ -23,9 +23,9 @@ import type { SourceOverride } from '@shared/types'
  * any time, which threw away proxies and forced re-transcodes.
  */
 
-export type CacheKind = 'mediainfo' | 'thumbnails' | 'waveforms' | 'proxies' | 'remux' | 'mattes' | 'motionblur'
+export type CacheKind = 'mediainfo' | 'thumbnails' | 'waveforms' | 'proxies' | 'remux' | 'mattes' | 'motionblur' | 'audio' | 'stabilized'
 
-export const CACHE_KINDS: CacheKind[] = ['mediainfo', 'thumbnails', 'waveforms', 'proxies', 'remux', 'mattes', 'motionblur']
+export const CACHE_KINDS: CacheKind[] = ['mediainfo', 'thumbnails', 'waveforms', 'proxies', 'remux', 'mattes', 'motionblur', 'audio', 'stabilized']
 
 /** Bump when an artifact's on-disk format or generation params change, so old entries are ignored. */
 const KIND_VERSION: Record<CacheKind, string> = {
@@ -35,7 +35,9 @@ const KIND_VERSION: Record<CacheKind, string> = {
   proxies: 'v2', // v2: HDR tone-mapped + Rec. 709 tags
   remux: 'v1',
   mattes: 'v1', // background-removed ProRes 4444 bakes
-  motionblur: 'v1' // Video > Motion blur bakes (H.264, or ProRes 4444 + WebM over an alpha source)
+  motionblur: 'v1', // Video > Motion blur bakes (H.264, or ProRes 4444 + WebM over an alpha source)
+  audio: 'v1', // noise-reduced / loudness-normalised sound
+  stabilized: 'v1' // Video > Stabilize bakes
 }
 
 export function cacheRoot(): string {

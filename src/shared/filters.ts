@@ -16,7 +16,7 @@ export type Rgb = [number, number, number]
 export interface FilterDef {
   id: string
   label: string
-  category: 'Featured' | 'Life' | 'Movies' | 'Retro'
+  category: 'Featured' | 'Portrait' | 'Life' | 'Scenery' | 'Food' | 'Night' | 'Movies' | 'Retro' | 'B&W'
   /** 0..1 — the strength a newly applied filter starts at. */
   defaultIntensity: number
   /** Colour transform on gamma-encoded RGB in 0..1. */
@@ -24,6 +24,10 @@ export interface FilterDef {
   /** Spatial finishing, each 0..1 at full intensity (scaled by intensity). */
   sharpen?: number
   soften?: number
+  /** Dreamy bloom: a wide blur of the picture screened over it, before the colour grade. */
+  glow?: number
+  /** Print-style dot screen: the picture shows through a 45° grid of dots that grow with brightness. */
+  halftone?: number
   grain?: number
   vignette?: number
 }
@@ -79,8 +83,84 @@ const blues = ([r, g, b]: Rgb) => (b - Math.max(r, g)) * 3
 
 const pipe = (c: Rgb, ...fs: ((c: Rgb) => Rgb)[]) => fs.reduce((acc, f) => f(acc), c)
 
+/** 0..1: how much a colour looks like skin (orange hue, moderate saturation). Soft edges, so a
+ *  33-step LUT carries it without banding. */
+const skin = ([r, g, b]: Rgb) => {
+  const d = r - b
+  if (d <= 0.02) return 0
+  const hue = (g - b) / d // 0 = red, 1 = yellow
+  return smooth(0.06, 0.24, d) * smooth(0.08, 0.32, hue) * (1 - smooth(0.68, 0.98, hue)) * (1 - smooth(0.55, 0.85, d))
+}
+/** Grades the scene one way and skin tones another, so faces stay natural under a strong look. */
+const skinSafe = (c: Rgb, scene: (c: Rgb) => Rgb, face: (c: Rgb) => Rgb): Rgb => {
+  const w = skin(c)
+  const s = scene(c)
+  const f = face(c)
+  return map(s, (v, i) => mix(v, f[i], w))
+}
+/** Black-and-white mix: how bright red, green and blue things turn out (weights are normalised). */
+const mono = (c: Rgb, wr: number, wg: number, wb: number): Rgb => {
+  const y = (c[0] * wr + c[1] * wg + c[2] * wb) / (wr + wg + wb)
+  return [y, y, y]
+}
+
+/** The usual black-and-white mix by hue (reds and greens 40 %, blues 20, yellows and cyans 60,
+ *  magentas 80), then an S-curve from dark teal ink to white paper. */
+const tealPrint = (c: Rgb): Rgb => {
+  const [lo, mid, hi] = [...c].sort((a, b) => a - b)
+  const strongest = [0.4, 0.4, 0.2][c.indexOf(hi)]
+  const pair = [0.6, 0.8, 0.6][c.indexOf(lo)] // red missing = cyan, green = magenta, blue = yellow
+  const y = Math.min(1, Math.max(0, lo + (hi - mid) * strongest + (mid - lo) * pair))
+  const ink = (dark: number, p: number, q: number) => dark + (1 - dark) * (1 - (1 - y ** p) ** q)
+  return [ink(0.063, 2.5, 2.7), ink(0.118, 2.6, 3.6), ink(0.107, 2.55, 3.4)]
+}
+/** Grey negative: the mean of the strongest and weakest channel, each through a falling curve. */
+const greyNegative = (c: Rgb): Rgb => {
+  const fall = (v: number) => (1 - Math.min(1, Math.max(0, v)) ** 1.15) ** 1.5
+  const y = (fall(Math.max(...c)) + fall(Math.min(...c))) / 2
+  return [y, y, y]
+}
+
+/* The two looks from a before/after reel (Dream Silk and Blooming Fields, used together there).
+ * The colours were set by eye and checked against the reel's own before/after pictures. */
+/** Pulls the glow's extra brightness back down into deep, soft tones. */
+const silkTone = (c: Rgb): Rgb => pipe(c, (x) => brighten(x, -0.27), (x) => map(x, (v) => v * 0.96), (x) => saturation(x, 0.94))
+/** Sunlit yellow over everything but blues, easing off in the brightest highlights. */
+const sunlitFields = (c: Rgb): Rgb => {
+  const w = (1 - smooth(0, 0.18, c[2] - c[0])) * (1 - 0.65 * smooth(0.7, 1, luma(c)))
+  return pipe(c, (x) => balance(x, mix(-0.4, 1.0, w), -0.7), (x) => vibrance(x, 0.12))
+}
+
 export const FILTER_CATALOG: FilterDef[] = [
   /* Featured */
+  {
+    id: 'dream_silk',
+    label: 'Dream Silk',
+    category: 'Featured',
+    defaultIntensity: 1,
+    // Misty bloom around the light, silky detail, deep shadows.
+    grade: silkTone,
+    glow: 0.8,
+    soften: 0.35
+  },
+  {
+    id: 'blooming_fields',
+    label: 'Blooming Fields',
+    category: 'Featured',
+    defaultIntensity: 1,
+    // Golden light, orange reds, fresh yellow-greens; blues stay blue.
+    grade: sunlitFields
+  },
+  {
+    id: 'silk_fields',
+    label: 'Silk + Fields',
+    category: 'Featured',
+    defaultIntensity: 1,
+    // Both at once, as in the reel (a clip holds one filter).
+    grade: (c) => sunlitFields(silkTone(c)),
+    glow: 0.8,
+    soften: 0.35
+  },
   {
     id: 'clear_ii',
     label: 'Clear II',
@@ -245,10 +325,408 @@ export const FILTER_CATALOG: FilterDef[] = [
     defaultIntensity: 0.8,
     // High-key summer: bright, warm, saturated sky and skin, soft highlights.
     grade: (c) => pipe(c, (x) => brighten(x, 0.22), (x) => balance(x, 0.25), (x) => vibrance(x, 0.45), (x) => rolloff(x, 0.5), (x) => contrast(x, 0.04))
+  },
+  /* ── Second set. How CapCut-style looks are built, from studying which adjustments they use:
+     scene and skin are often graded separately, saturation is raised per hue rather than
+     everywhere, and warm/cool looks tint mids and highlights more than shadows. The values
+     below are anycut's own. ── */
+  {
+    id: 'vivid',
+    label: 'Vivid',
+    category: 'Featured',
+    defaultIntensity: 0.8,
+    // Strong colour everywhere except faces, which only gain a little warmth.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => vibrance(y, 0.7), (y) => contrast(y, 0.1)), (x) => pipe(x, (y) => vibrance(y, 0.2), (y) => brighten(y, 0.04))),
+    sharpen: 0.25
+  },
+  {
+    id: 'ultra_crisp',
+    label: 'Ultra Crisp',
+    category: 'Featured',
+    defaultIntensity: 0.8,
+    // Hi-res look: deeper mids, clean whites, extra detail.
+    grade: (c) => pipe(c, (x) => contrast(x, 0.16, 0.55), (x) => vibrance(x, 0.3)),
+    sharpen: 0.9
+  },
+  {
+    id: 'creamy_warm',
+    label: 'Creamy Warm',
+    category: 'Featured',
+    defaultIntensity: 0.8,
+    // Milky blacks, buttery highlights, blues calmed down.
+    grade: (c) => pipe(c, (x) => hueBoost(x, blues, [1.08, 1.04, 0.85]), (x) => balance(x, 0.3), (x) => brighten(x, 0.16), (x) => fade(x, 0.5, [1, 0.92, 0.76]), (x) => rolloff(x, 0.3)),
+    soften: 0.12
+  },
+  {
+    id: 'dreamy_dusk',
+    label: 'Dreamy Dusk',
+    category: 'Featured',
+    defaultIntensity: 0.75,
+    // The scene drops into a muted mauve evening while skin keeps its light.
+    grade: (c) =>
+      skinSafe(
+        c,
+        (x) => pipe(x, (y) => exposure(y, -0.4), (y) => saturation(y, 0.62), (y) => splitTone(y, [0.5, 0.45, 0.6], [0.6, 0.5, 0.5], 0.6), (y) => fade(y, 0.25, [0.85, 0.78, 1])),
+        (x) => pipe(x, (y) => exposure(y, -0.14), (y) => saturation(y, 0.9), (y) => balance(y, 0.1, 0.1))
+      ),
+    soften: 0.25,
+    vignette: 0.25
+  },
+  /* Portrait */
+  {
+    id: 'soft_skin',
+    label: 'Soft Skin',
+    category: 'Portrait',
+    defaultIntensity: 0.8,
+    // Lifts and evens skin; everything else is left close to neutral.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => brighten(y, 0.08), (y) => saturation(y, 0.95)), (x) => pipe(x, (y) => brighten(y, 0.2), (y) => saturation(y, 0.88), (y) => balance(y, 0.02, 0.08))),
+    soften: 0.2
+  },
+  {
+    id: 'peach_glow',
+    label: 'Peach Glow',
+    category: 'Portrait',
+    defaultIntensity: 0.8,
+    // Rosy-orange warmth in the highlights, gentle contrast.
+    grade: (c) => pipe(c, (x) => brighten(x, 0.12), (x) => splitTone(x, [0.54, 0.48, 0.5], [0.62, 0.5, 0.46], 0.55), (x) => contrast(x, -0.06), (x) => vibrance(x, 0.12)),
+    soften: 0.12
+  },
+  {
+    id: 'honey_skin',
+    label: 'Honey Skin',
+    category: 'Portrait',
+    defaultIntensity: 0.8,
+    // Golden skin against slightly cooled, quieter surroundings.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => saturation(y, 0.8), (y) => balance(y, -0.08)), (x) => pipe(x, (y) => balance(y, 0.35), (y) => brighten(y, 0.08), (y) => vibrance(y, 0.15)))
+  },
+  {
+    id: 'porcelain',
+    label: 'Porcelain',
+    category: 'Portrait',
+    defaultIntensity: 0.75,
+    // Pale, cool and luminous; reds are kept so lips don't wash out.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => brighten(y, 0.14), (y) => balance(y, -0.15)), (x) => pipe(x, (y) => brighten(y, 0.3), (y) => saturation(y, 0.65), (y) => balance(y, -0.12, 0.12))),
+    soften: 0.15
+  },
+  {
+    id: 'bronze_tan',
+    label: 'Bronze Tan',
+    category: 'Portrait',
+    defaultIntensity: 0.75,
+    // Deep sun-tanned skin, punchy warm contrast.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => balance(y, 0.18), (y) => contrast(y, 0.12)), (x) => pipe(x, (y) => exposure(y, -0.16), (y) => balance(y, 0.42), (y) => vibrance(y, 0.3), (y) => contrast(y, 0.12)))
+  },
+  {
+    id: 'rose_blush',
+    label: 'Rose Blush',
+    category: 'Portrait',
+    defaultIntensity: 0.75,
+    // Pink cast with airy, lifted blacks.
+    grade: (c) => pipe(c, (x) => balance(x, 0.05, 0.55), (x) => brighten(x, 0.14), (x) => saturation(x, 0.9), (x) => fade(x, 0.35, [1, 0.82, 0.9])),
+    soften: 0.15
+  },
+  /* Scenery */
+  {
+    id: 'clear_sky',
+    label: 'Clear Sky',
+    category: 'Scenery',
+    defaultIntensity: 0.8,
+    // Rich blue skies and lively greens, with skin left alone.
+    grade: (c) =>
+      skinSafe(c, (x) => pipe(x, (y) => hueBoost(y, blues, [0.82, 1.02, 1.12]), (y) => hueBoost(y, greens, [0.95, 1.12, 0.88]), (y) => vibrance(y, 0.35), (y) => brighten(y, 0.05)), (x) => brighten(x, 0.05)),
+    sharpen: 0.25
+  },
+  {
+    id: 'deep_forest',
+    label: 'Deep Forest',
+    category: 'Scenery',
+    defaultIntensity: 0.8,
+    // Dark, cool greens with a misty green-blue shadow.
+    grade: (c) => pipe(c, (x) => hueBoost(x, greens, [0.75, 0.88, 0.95]), (x) => exposure(x, -0.14), (x) => splitTone(x, [0.42, 0.54, 0.54], [0.5, 0.53, 0.47], 0.6), (x) => saturation(x, 0.85), (x) => contrast(x, 0.08)),
+    vignette: 0.25
+  },
+  {
+    id: 'golden_leaf',
+    label: 'Golden Leaf',
+    category: 'Scenery',
+    defaultIntensity: 0.8,
+    // Autumn: greens turn to amber, light turns to late afternoon.
+    grade: (c) => pipe(c, (x) => hueBoost(x, greens, [1.5, 0.98, 0.7]), (x) => balance(x, 0.28), (x) => vibrance(x, 0.25), (x) => contrast(x, 0.08))
+  },
+  {
+    id: 'sea_blue',
+    label: 'Sea Blue',
+    category: 'Scenery',
+    defaultIntensity: 0.8,
+    // Turquoise water: blues lean cyan, highlights stay clean and cool.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => hueBoost(y, blues, [0.7, 1.12, 1.04]), (y) => balance(y, -0.22, -0.1), (y) => vibrance(y, 0.3), (y) => brighten(y, 0.06)), (x) => pipe(x, (y) => balance(y, -0.05), (y) => brighten(y, 0.06)))
+  },
+  {
+    id: 'spring_meadow',
+    label: 'Spring Meadow',
+    category: 'Scenery',
+    defaultIntensity: 0.8,
+    // Light yellow-green foliage, soft contrast, sunny but not orange.
+    grade: (c) => pipe(c, (x) => brighten(x, 0.16), (x) => hueBoost(x, greens, [1.22, 1.14, 0.85]), (x) => splitTone(x, [0.49, 0.52, 0.5], [0.54, 0.55, 0.46], 0.45), (x) => contrast(x, -0.08), (x) => vibrance(x, 0.18))
+  },
+  {
+    id: 'alpine_mist',
+    label: 'Alpine Mist',
+    category: 'Scenery',
+    defaultIntensity: 0.8,
+    // Cold morning haze: raised blue blacks and low colour.
+    grade: (c) => pipe(c, (x) => saturation(x, 0.68), (x) => balance(x, -0.28), (x) => contrast(x, -0.1), (x) => fade(x, 0.6, [0.78, 0.88, 1])),
+    soften: 0.1
+  },
+  /* Food */
+  {
+    id: 'fresh_plate',
+    label: 'Fresh Plate',
+    category: 'Food',
+    defaultIntensity: 0.8,
+    // Bright table light, crisp greens and reds.
+    grade: (c) => pipe(c, (x) => brighten(x, 0.14), (x) => vibrance(x, 0.45), (x) => hueBoost(x, greens, [0.98, 1.08, 0.88]), (x) => contrast(x, 0.06), (x) => balance(x, 0.08)),
+    sharpen: 0.35
+  },
+  {
+    id: 'toasty',
+    label: 'Toasty',
+    category: 'Food',
+    defaultIntensity: 0.8,
+    // Baked and grilled food: deep orange mids, glossy contrast.
+    grade: (c) => pipe(c, (x) => balance(x, 0.42, 0.04), (x) => vibrance(x, 0.35), (x) => contrast(x, 0.14, 0.45), (x) => rolloff(x, 0.3)),
+    sharpen: 0.3
+  },
+  {
+    id: 'sweet_cream',
+    label: 'Sweet Cream',
+    category: 'Food',
+    defaultIntensity: 0.8,
+    // Dessert pastels: pale, soft and faintly pink.
+    grade: (c) => pipe(c, (x) => brighten(x, 0.24), (x) => saturation(x, 0.88), (x) => balance(x, 0.12, 0.18), (x) => fade(x, 0.35, [1, 0.92, 0.9]), (x) => contrast(x, -0.06))
+  },
+  {
+    id: 'espresso',
+    label: 'Espresso',
+    category: 'Food',
+    defaultIntensity: 0.8,
+    // Café mood: brown shadows, dim warm light, dulled greens and blues.
+    grade: (c) => pipe(c, (x) => saturation(x, 0.72), (x) => exposure(x, -0.15), (x) => splitTone(x, [0.58, 0.49, 0.42], [0.57, 0.52, 0.43], 0.7), (x) => contrast(x, 0.1)),
+    vignette: 0.3
+  },
+  /* Night */
+  {
+    id: 'neon_night',
+    label: 'Neon Night',
+    category: 'Night',
+    defaultIntensity: 0.8,
+    // Violet-blue shadows under hot pink lights, saturated signs.
+    grade: (c) => pipe(c, (x) => vibrance(x, 0.5), (x) => splitTone(x, [0.44, 0.44, 0.66], [0.66, 0.44, 0.58], 0.65), (x) => contrast(x, 0.2, 0.42))
+  },
+  {
+    id: 'city_teal',
+    label: 'City Teal',
+    category: 'Night',
+    defaultIntensity: 0.8,
+    // Teal streets with lamps and skin kept warm.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => splitTone(y, [0.36, 0.54, 0.58], [0.54, 0.51, 0.46], 0.8), (y) => saturation(y, 0.9), (y) => contrast(y, 0.14, 0.45)), (x) => pipe(x, (y) => balance(y, 0.1), (y) => contrast(y, 0.08)))
+  },
+  {
+    id: 'midnight_blue',
+    label: 'Midnight Blue',
+    category: 'Night',
+    defaultIntensity: 0.75,
+    // Day-for-night: darker, blue all the way through the mids.
+    grade: (c) => pipe(c, (x) => exposure(x, -0.35), (x) => saturation(x, 0.65), (x) => balance(x, -0.7), (x) => splitTone(x, [0.42, 0.48, 0.64], [0.46, 0.5, 0.56], 0.6)),
+    vignette: 0.35
+  },
+  {
+    id: 'low_light',
+    label: 'Low Light',
+    category: 'Night',
+    defaultIntensity: 0.75,
+    // Dims a bright room around the subject; faces drop far less than the background.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => exposure(y, -0.45), (y) => saturation(y, 0.65), (y) => balance(y, 0.1)), (x) => pipe(x, (y) => exposure(y, -0.18), (y) => balance(y, 0.12))),
+    vignette: 0.3
+  },
+  {
+    id: 'amber_street',
+    label: 'Amber Street',
+    category: 'Night',
+    defaultIntensity: 0.8,
+    // Sodium lamps: amber highlights over green-black shadows.
+    grade: (c) => pipe(c, (x) => saturation(x, 0.85), (x) => balance(x, 0.3), (x) => splitTone(x, [0.46, 0.53, 0.46], [0.7, 0.54, 0.3], 0.7), (x) => contrast(x, 0.18, 0.45)),
+    grain: 0.15
+  },
+  /* Movies */
+  {
+    id: 'teal_orange',
+    label: 'Teal & Orange',
+    category: 'Movies',
+    defaultIntensity: 0.75,
+    // Blockbuster split: warm skin pushed against a teal world.
+    grade: (c) => skinSafe(c, (x) => pipe(x, (y) => splitTone(y, [0.34, 0.55, 0.6], [0.6, 0.52, 0.42], 0.75), (y) => contrast(y, 0.12)), (x) => pipe(x, (y) => balance(y, 0.25), (y) => vibrance(y, 0.2), (y) => contrast(y, 0.06)))
+  },
+  {
+    id: 'silver_screen',
+    label: 'Silver Screen',
+    category: 'Movies',
+    defaultIntensity: 0.8,
+    // Bleach-bypass style: hard contrast with most of the colour stripped out.
+    grade: (c) => pipe(c, (x) => saturation(x, 0.42), (x) => contrast(x, 0.32, 0.48), (x) => rolloff(x, 0.25)),
+    sharpen: 0.2,
+    grain: 0.2
+  },
+  {
+    id: 'cold_case',
+    label: 'Cold Case',
+    category: 'Movies',
+    defaultIntensity: 0.75,
+    // Thriller: green-cyan mids, dark and drained.
+    grade: (c) => pipe(c, (x) => exposure(x, -0.18), (x) => saturation(x, 0.6), (x) => balance(x, -0.25, -0.35), (x) => contrast(x, 0.14), (x) => fade(x, 0.15, [0.75, 0.95, 1])),
+    vignette: 0.25
+  },
+  {
+    id: 'woody_brown',
+    label: 'Woody Brown',
+    category: 'Movies',
+    defaultIntensity: 0.75,
+    // Red-brown timber mids fading to pale gold highlights.
+    grade: (c) => pipe(c, (x) => brighten(x, 0.08), (x) => balance(x, 0.38, 0.18), (x) => splitTone(x, [0.58, 0.47, 0.44], [0.56, 0.54, 0.43], 0.55), (x) => contrast(x, 0.14))
+  },
+  /* Retro */
+  {
+    id: 'warm_film',
+    label: 'Warm Film',
+    category: 'Retro',
+    defaultIntensity: 0.8,
+    // Consumer print film: warm mids, olive greens, fine grain.
+    grade: (c) => pipe(c, (x) => hueBoost(x, greens, [1.12, 0.97, 0.85]), (x) => balance(x, 0.25), (x) => fade(x, 0.3, [0.95, 0.85, 0.75]), (x) => rolloff(x, 0.5), (x) => vibrance(x, 0.12)),
+    grain: 0.3
+  },
+  {
+    id: 'faded_film',
+    label: 'Faded Film',
+    category: 'Retro',
+    defaultIntensity: 0.8,
+    // Old print left in the sun: flat, greenish blacks and yellowed whites.
+    grade: (c) => pipe(c, (x) => saturation(x, 0.68), (x) => contrast(x, -0.18), (x) => fade(x, 0.65, [0.82, 0.95, 0.85]), (x) => splitTone(x, [0.5, 0.52, 0.5], [0.55, 0.54, 0.44], 0.5)),
+    grain: 0.25
+  },
+  {
+    id: 'instant_photo',
+    label: 'Instant Photo',
+    category: 'Retro',
+    defaultIntensity: 0.8,
+    // Instant print: cyan-leaning shadows, creamy highlights, soft focus.
+    grade: (c) => pipe(c, (x) => brighten(x, 0.1), (x) => splitTone(x, [0.44, 0.52, 0.56], [0.58, 0.54, 0.44], 0.65), (x) => saturation(x, 0.82), (x) => fade(x, 0.4, [0.8, 0.9, 0.95])),
+    soften: 0.2,
+    vignette: 0.35
+  },
+  {
+    id: 'pocket_flash',
+    label: 'Pocket Flash',
+    category: 'Retro',
+    defaultIntensity: 0.75,
+    // Early-2000s compact camera: cold flash, harsh whites, noisy blacks.
+    grade: (c) => pipe(c, (x) => exposure(x, 0.18), (x) => balance(x, -0.2, 0.08), (x) => contrast(x, 0.22, 0.48), (x) => vibrance(x, 0.2)),
+    sharpen: 0.5,
+    grain: 0.3,
+    vignette: 0.3
+  },
+  {
+    id: 'cross_process',
+    label: 'Cross Process',
+    category: 'Retro',
+    defaultIntensity: 0.7,
+    // Wrong-chemistry slide film: blue-green shadows, yellow highlights, loud colour.
+    grade: (c) => pipe(c, (x) => contrast(x, 0.2), (x) => splitTone(x, [0.36, 0.52, 0.66], [0.6, 0.6, 0.34], 0.75), (x) => vibrance(x, 0.3)),
+    grain: 0.15
+  },
+  {
+    id: 'retro_halftone',
+    label: 'Retro Halftone',
+    category: 'Retro',
+    defaultIntensity: 1,
+    // Cheap colour print: crushed blacks, loud mids, pale green paper, all through a dot screen.
+    grade: (c) => pipe(c, (x) => contrast(x, 0.28, 0.4), (x) => vibrance(x, 0.4), (x) => splitTone(x, [0.5, 0.5, 0.5], [0.44, 0.55, 0.42], 0.55), (x) => map(x, (v) => Math.min(1, v) * 0.94)),
+    halftone: 1,
+    grain: 0.2
+  },
+  {
+    id: 'negative',
+    label: 'Negative',
+    category: 'Retro',
+    defaultIntensity: 1,
+    // Every colour swapped for its opposite.
+    grade: (c) => map(c, (v) => 1 - v)
+  },
+  {
+    id: 'film_negative',
+    label: 'Film Negative',
+    category: 'Retro',
+    defaultIntensity: 1,
+    // A one-colour teal negative with deep contrast.
+    grade: (c) => tealPrint(map(c, (v) => 1 - Math.min(1, Math.max(0, v))))
+  },
+  {
+    id: 'bw_negative',
+    label: 'B&W Negative',
+    category: 'Retro',
+    defaultIntensity: 1,
+    // A grey negative with bright shadows.
+    grade: greyNegative
+  },
+  /* B&W */
+  {
+    id: 'classic_mono',
+    label: 'Classic Mono',
+    category: 'B&W',
+    defaultIntensity: 1,
+    // Balanced black and white with a little snap.
+    grade: (c) => contrast(mono(c, 0.35, 0.5, 0.15), 0.1)
+  },
+  {
+    id: 'noir',
+    label: 'Noir',
+    category: 'B&W',
+    defaultIntensity: 1,
+    // Red-filter mix: black skies, bright skin, hard contrast.
+    grade: (c) => contrast(mono(c, 0.65, 0.3, 0.05), 0.42, 0.52),
+    grain: 0.25,
+    vignette: 0.45
+  },
+  {
+    id: 'soft_grey',
+    label: 'Soft Grey',
+    category: 'B&W',
+    defaultIntensity: 1,
+    // Low-contrast greys with lifted blacks.
+    grade: (c) => pipe(mono(c, 0.4, 0.45, 0.15), (x) => brighten(x, 0.1), (x) => contrast(x, -0.15), (x) => fade(x, 0.4)),
+    soften: 0.15
+  },
+  {
+    id: 'silver_tone',
+    label: 'Silver Tone',
+    category: 'B&W',
+    defaultIntensity: 1,
+    // Cool metallic greys, crisp edges.
+    grade: (c) => pipe(mono(c, 0.3, 0.5, 0.2), (x) => contrast(x, 0.18), (x) => splitTone(x, [0.47, 0.49, 0.56], [0.48, 0.5, 0.53], 0.6)),
+    sharpen: 0.4
+  },
+  {
+    id: 'sepia',
+    label: 'Sepia',
+    category: 'B&W',
+    defaultIntensity: 1,
+    // Brown-toned antique print.
+    grade: (c) => pipe(mono(c, 0.35, 0.5, 0.15), (x) => balance(x, 0.55), (x) => fade(x, 0.3, [1, 0.88, 0.7]), (x) => rolloff(x, 0.3)),
+    grain: 0.2,
+    vignette: 0.25
   }
 ]
 
-export const FILTER_CATEGORIES = ['Featured', 'Life', 'Movies', 'Retro'] as const
+export const FILTER_CATEGORIES = ['Featured', 'Portrait', 'Life', 'Scenery', 'Food', 'Night', 'Movies', 'Retro', 'B&W'] as const
 
 export function filterDef(id: string | undefined): FilterDef | undefined {
   return id ? FILTER_CATALOG.find((f) => f.id === id) : undefined
@@ -262,21 +740,26 @@ export function gradeColor(def: FilterDef, c: Rgb, intensity: number): Rgb {
 
 export const LUT_SIZE = 33
 
-/** The filter's colour grade at `intensity` as an RGB 3D LUT: index ((b·N + g)·N + r)·3, the
- *  .cube order (red fastest). */
-export function buildLut(def: FilterDef, intensity: number, size = LUT_SIZE): Float32Array {
+/** Any colour function as an RGB 3D LUT: index ((b·N + g)·N + r)·3, the .cube order (red
+ *  fastest). */
+export function buildLutFrom(fn: (c: Rgb) => Rgb, size = LUT_SIZE): Float32Array {
   const lut = new Float32Array(size * size * size * 3)
   const n = size - 1
   let i = 0
   for (let b = 0; b < size; b++)
     for (let g = 0; g < size; g++)
       for (let r = 0; r < size; r++) {
-        const o = gradeColor(def, [r / n, g / n, b / n], intensity)
+        const o = fn([r / n, g / n, b / n])
         lut[i++] = o[0]
         lut[i++] = o[1]
         lut[i++] = o[2]
       }
   return lut
+}
+
+/** The filter's colour grade at `intensity` as an RGB 3D LUT. */
+export function buildLut(def: FilterDef, intensity: number, size = LUT_SIZE): Float32Array {
+  return buildLutFrom((c) => gradeColor(def, c, intensity), size)
 }
 
 /** A LUT as Adobe/Resolve .cube text (what ffmpeg's lut3d reads). */
@@ -296,9 +779,24 @@ export function filterFinish(def: FilterDef, intensity: number) {
   return {
     sharpen: (def.sharpen ?? 0) * intensity,
     soften: (def.soften ?? 0) * intensity,
+    glow: (def.glow ?? 0) * intensity,
+    halftone: (def.halftone ?? 0) * intensity,
     grain: (def.grain ?? 0) * intensity,
     vignette: (def.vignette ?? 0) * intensity
   }
+}
+
+/** Glow's Gaussian sigma, as a fraction of the clip's height. */
+export const GLOW_SIGMA = 0.02
+
+/** Halftone: dot spacing as a fraction of the clip's shorter side, and dot edge hardness. */
+export const HALFTONE_PITCH = 0.0065
+export const HALFTONE_HARDNESS = 2.5
+/** How much of a pixel of brightness `luma01` shows through at (x, y), given in dot spacings. The
+ *  shader and the export graph repeat this formula. */
+export const halftoneMask = (luma01: number, x: number, y: number) => {
+  const s = 0.5 + 0.25 * (Math.cos((x + y) * Math.SQRT2 * Math.PI) + Math.cos((x - y) * Math.SQRT2 * Math.PI))
+  return clamp01((luma01 + s - 1) * HALFTONE_HARDNESS + 0.5)
 }
 
 /** ffmpeg `vignette` angle for an amount (the preview shader uses the same cos⁴ falloff). */

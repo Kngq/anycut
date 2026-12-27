@@ -5,8 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { app, net } from 'electron'
 import { ffmpegPath } from './binaries'
-import type { BackgroundStatus, BackgroundResult, MattingModelId } from '@shared/ipc'
-import { cacheKey, entryPath, stampSource, writeMeta } from './cache'
+import type { BackgroundStatus, BackgroundResult, MattingModelId, PopCutout } from '@shared/ipc'
+import { colorConversionFilters } from '@shared/ffmpegGraph'
+import { popshotClips } from '@shared/popshots'
+import { sourceTimeFor, type MediaAsset, type Project } from '@shared/types'
+import { cacheKey, dedupe, entryPath, stampSource, writeFileAtomic, writeMeta } from './cache'
 import { matteToGray, parseDurationSec, parseFps, rgbToNchw, smoothMatte } from '@shared/matte'
 
 /**
@@ -465,6 +468,122 @@ export async function removeBackground(
     await fs.unlink(tmpWebm).catch(() => {})
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
+}
+
+/** Longest side of a Popshots still. */
+const POP_STILL_SIZE = 1920
+/** A shape covering less of the frame than this isn't a subject. */
+const POP_MIN_COVER = 0.004
+
+/** One frame's matte with whatever this computer has: people first, then any subject. Null when no
+ *  model is available or nothing stands out. */
+async function matteStill(still: string): Promise<{ gray: Buffer; w: number; h: number } | null> {
+  const { width, height } = await sourceInfo(still)
+  const pixelsOf = async (w: number, h: number, format: 'bgra' | 'rgb24') => {
+    const { proc, done } = startFfmpeg(['-i', still, '-vf', `scale=${w}:${h}`, '-frames:v', '1', '-pix_fmt', format, '-f', 'rawvideo', 'pipe:1'])
+    const chunks: Buffer[] = []
+    for await (const c of proc.stdout! as AsyncIterable<Buffer>) chunks.push(c)
+    await done
+    return Buffer.concat(chunks)
+  }
+  for (const id of ['person', 'general'] as const) {
+    const model = MATTING_MODELS[id]
+    const vision = visionSupports(id) ? visionHelperPath() : null
+    const { w, h } = vision ? visionDims(width, height) : inputDims(model, width, height)
+    let gray: Uint8Array
+    if (vision) {
+      const frame = await pixelsOf(w, h, 'bgra')
+      gray = await new Promise<Buffer>((resolve, reject) => {
+        const helper = spawn(vision, [VISION_MODE[id], String(w), String(h)])
+        const chunks: Buffer[] = []
+        helper.stdout.on('data', (c: Buffer) => chunks.push(c))
+        helper.stdin.on('error', () => {}) // the exit code tells
+        helper.on('error', reject)
+        helper.on('close', (code) => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`cut-out helper exited ${code}`))))
+        helper.stdin.end(frame)
+      })
+    } else {
+      const onnx = (await fileExists(modelPath(id))) ? await loadOnnx() : null
+      if (!onnx) continue
+      const session = await onnx.InferenceSession.create(modelPath(id))
+      const input = new Float32Array(3 * w * h)
+      rgbToNchw(await pixelsOf(w, h, 'rgb24'), w * h, model.mean, model.std, input)
+      const results = await session.run({ [session.inputNames[0]]: new onnx.Tensor('float32', input, [1, 3, h, w]) })
+      gray = matteToGray(results[session.outputNames[0]].data, model.output)
+    }
+    if (gray.length < w * h) continue
+    let sum = 0
+    for (let i = 0; i < w * h; i++) sum += gray[i]
+    if (sum / 255 / (w * h) >= POP_MIN_COVER) return { gray: Buffer.from(gray.buffer, gray.byteOffset, w * h), w, h }
+  }
+  return null
+}
+
+/**
+ * Popshots transition: the source's frame at `time` as a still, and the shape of who or what is in
+ * it (null when nothing could be cut out). About a second the first time, then cached.
+ */
+export async function popCutout(inputPath: string, time: number, color?: MediaAsset['color']): Promise<PopCutout | null> {
+  const src = await stampSource(inputPath)
+  if (!src) return null
+  // What can do the cutting is part of the key: a model downloaded later gets its chance.
+  const able = await Promise.all((['person', 'general'] as const).map(async (id) => (visionSupports(id) ? 'v' : (await fileExists(modelPath(id))) ? 'm' : '-')))
+  const key = `${cacheKey('mattes', src)}-pop${Math.round(time * 1000)}${able.join('')}`
+  return dedupe(key, async () => {
+    const still = await entryPath('mattes', key, '.still.png')
+    const shape = await entryPath('mattes', key, '.shape.png')
+    const none = await entryPath('mattes', key, '.none')
+    if (await fileExists(still)) {
+      if (await fileExists(shape)) return { still, shape }
+      if (await fileExists(none)) return { still, shape: null }
+    }
+    try {
+      const { durationSec } = await sourceInfo(inputPath)
+      const at = durationSec > 0 ? Math.min(time, Math.max(0, durationSec - 0.1)) : 0
+      const fit = `scale=w='min(iw,${POP_STILL_SIZE})':h='min(ih,${POP_STILL_SIZE})':force_original_aspect_ratio=decrease`
+      const isStill = /\.(png|jpe?g|webp|gif)$/i.test(inputPath)
+      const toRgb = isStill ? '' : ':in_color_matrix=bt709'
+      // Tagged sRGB: a PNG tagged with video gamma would be shown darker than the clip itself.
+      const tmp = `${still}.tmp.png`
+      await startFfmpeg(['-y', ...(at > 0 ? ['-ss', at.toFixed(3)] : []), '-i', inputPath, '-map', '0:v:0', '-vf', `${colorConversionFilters(color)}${fit}${toRgb},format=${isStill ? 'rgba' : 'rgb24'},setparams=color_trc=iec61966-2-1:color_primaries=bt709`, '-frames:v', '1', '-update', '1', tmp]).done
+      await fs.rename(tmp, still)
+      const matte = await matteStill(still).catch((err: unknown) => {
+        console.warn('[popshots] cutting out failed', err)
+        return null
+      })
+      await writeMeta('mattes', key, src)
+      if (!matte) {
+        await writeFileAtomic(none, '')
+        return { still, shape: null }
+      }
+      // The shape goes in the alpha (preview) and in the brightness (export).
+      const both = Buffer.alloc(matte.w * matte.h * 2)
+      for (let i = 0; i < matte.w * matte.h; i++) both[i * 2] = both[i * 2 + 1] = matte.gray[i]
+      const shapeTmp = `${shape}.tmp.png`
+      const { width, height } = await sourceInfo(still)
+      const enc = startFfmpeg(['-y', '-f', 'rawvideo', '-pix_fmt', 'ya8', '-s', `${matte.w}x${matte.h}`, '-i', 'pipe:0', '-vf', `scale=${width}:${height}:flags=bicubic,format=ya8`, '-frames:v', '1', '-update', '1', shapeTmp], 'pipe')
+      enc.proc.stdin!.on('error', () => {}) // surfaces through done
+      enc.proc.stdin!.end(both)
+      await enc.done
+      await fs.rename(shapeTmp, shape)
+      return { still, shape }
+    } catch (err) {
+      console.warn('[popshots] no still', err)
+      return null
+    }
+  })
+}
+
+/** The cut-out shapes an export needs, by clip id. */
+export async function popShapesFor(project: Project): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  for (const clip of popshotClips(project)) {
+    const asset = project.assets.find((a) => a.id === clip.assetId)
+    if (!asset) continue
+    const res = await popCutout(clip.sourceOverride?.path ?? asset.path, asset.kind === 'image' ? 0 : sourceTimeFor(clip, 0), clip.sourceOverride ? undefined : asset.color)
+    if (res?.shape) out[clip.id] = res.shape
+  }
+  return out
 }
 
 /** Vision input size: the frame's aspect, long side VISION_INPUT_SIZE (never upscaled), even sides. */

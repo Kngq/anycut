@@ -53,6 +53,18 @@ export const CAPTION_LANGUAGES: { code: string; label: string }[] = [
   { code: 'zh', label: 'Chinese' }
 ]
 
+/** English name of a Whisper language code, including the ones the panel doesn't list. */
+export function languageName(code: string): string {
+  const listed = CAPTION_LANGUAGES.find((l) => l.code === code)
+  if (listed) return listed.label
+  try {
+    // Whisper says 'jw' for Javanese; the standard code is 'jv'.
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code === 'jw' ? 'jv' : code) ?? code
+  } catch {
+    return code
+  }
+}
+
 /** Why a clip with audio was left out, for the panel to report. */
 export interface SkippedClip {
   clipId: string

@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process'
+import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import ffmpegPath from 'ffmpeg-static'
 import { buildFfmpegPlan, planToFfmpegArgs } from '../src/shared/ffmpegGraph'
 import { createEmptyProject, defaultTransform, type MediaAsset, type MediaClip } from '../src/shared/types'
 
-const WORKDIR = process.env.ANYCUT_TEST_DIR || '/private/tmp/claude-501/-Users-kng-projects-anycut/371b1583-5078-4296-a572-064ebb316fe7/scratchpad/export-test-freeze'
+const WORKDIR = process.env.ANYCUT_TEST_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'anycut-freeze-'))
 fs.mkdirSync(WORKDIR, { recursive: true })
 
 function run(args: string[], label: string) {

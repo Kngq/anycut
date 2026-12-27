@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import ffmpegPath from 'ffmpeg-static'
 import { buildFfmpegPlan, planToFfmpegArgs } from '../src/shared/ffmpegGraph'
-import { FILTER_CATALOG, gradeColor } from '../src/shared/filters'
+import { FILTER_CATALOG, gradeColor, HALFTONE_PITCH, halftoneMask, type Rgb } from '../src/shared/filters'
 import { createEmptyProject, defaultTransform, type MediaClip } from '../src/shared/types'
 
 const dir = process.env.ANYCUT_TEST_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'anycut-filters-'))
@@ -41,7 +41,18 @@ for (const def of FILTER_CATALOG) {
   // Average a central 16x16 block (grain averages out) and decode with the 709 matrix.
   const raw = ff(['-v', 'error', '-ss', '0.5', '-i', out, '-frames:v', '1', '-vf', 'crop=16:16:152:112,scale=1:1:flags=area:in_color_matrix=bt709:in_range=tv,format=rgb24', '-f', 'rawvideo', '-']).stdout
   const got = [...raw.subarray(0, 3)]
-  const want = gradeColor(def, [srcPx[0] / 255, srcPx[1] / 255, srcPx[2] / 255], 1).map((x) => Math.round(x * 255))
+  // On a flat picture, glow screens the colour over itself.
+  const lit = srcPx.map((v) => v / 255 + (def.glow ?? 0) * (v / 255) * (1 - v / 255)) as Rgb
+  const graded = gradeColor(def, lit, 1)
+  // Halftone: the mean of the dot screen over the block measured above.
+  let show = 1
+  if (def.halftone) {
+    const luma = 0.2126 * graded[0] + 0.7152 * graded[1] + 0.0722 * graded[2]
+    let sum = 0
+    for (let y = 112; y < 128; y++) for (let x = 152; x < 168; x++) sum += halftoneMask(luma, (x + 0.5) / (240 * HALFTONE_PITCH), (y + 0.5) / (240 * HALFTONE_PITCH))
+    show = 1 - def.halftone + (def.halftone * sum) / 256
+  }
+  const want = graded.map((x) => Math.round(x * show * 255))
   const err = Math.max(...got.map((g, i) => Math.abs(g - want[i])))
   const ok = err <= 8
   if (!ok) failed++

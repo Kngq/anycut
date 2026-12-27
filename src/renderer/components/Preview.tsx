@@ -1,17 +1,42 @@
 import { useEffect, useRef, useState } from 'react'
-import { animatedTransformCached } from '@shared/animations'
-import { filterDef } from '@shared/filters'
-import { renderFiltered } from '../filterRenderer'
+import { clipTransform } from '@shared/tracking'
+import { clipGrade } from '@shared/grade'
+import { renderGraded } from '../filterRenderer'
+import { renderKeyed } from '../chromaKeyRenderer'
+import { applyEffectLayer, needsLayer, renderClipLayer, type ClipLook } from '../clipLayer'
+import { activeBlend } from '@shared/blendModes'
+import { getParsedLut } from '../state/lutStore'
 import { useProjectStore } from '../state/projectStore'
 import type { Clip, ClipTransform, MediaAsset, MediaClip, Project, Track } from '@shared/types'
+import { clipVolumeAt, editTransformAt, transformAt } from '@shared/keyframes'
 import { clipAudioFadeGain, clipFadeGain, clipSpeedAt, interpolateTransform, isFullCrop, projectDuration, sourceTimeFor, formatMMSS } from '@shared/types'
 import { applyPostEffects, effectGeometry } from '@shared/effects'
+import { choppyEffect, choppyHeldFrame, choppySmearFrames } from '@shared/choppy'
+import { choppyFrame } from '../choppyFrames'
 import '../effectAssets'
 import { compositeTransition, getTransitionLayer, transitionLayerCanvas } from '../transitions'
+import { popImages, popSurface, type PopLayers } from '../popshots'
+import { preloadPlates } from '../plateTransitions'
+import { isPlateTransition } from '@shared/plateTransitions'
+import { openingTransform } from '@shared/popshots'
 import { drawTextLayer, preloadCaptionFonts, textBlockBounds } from '../textRender'
 import { useTrackingUi } from '../state/trackingStore'
-import { offsetTransform, pointInBox, scaleTransform, snapAxis, type CanvasBox } from '@shared/transformEdit'
+import { useKeyPicker } from '../state/layerUiStore'
+import { KeyPickerOverlay } from './ChromaKeySection'
+import MotionPathOverlay, { type MotionPathRef } from './MotionPathOverlay'
+import { PreviewKeyframeButton } from './KeyframeControls'
+import { seekInClip, useKeyframeSelection } from '../state/keyframeStore'
+import { centreOnCanvas } from '@shared/motionPath'
+import { MAX_PANE_ZOOM, panPane } from '@shared/splitScreen'
+import { SplitDivider } from './SplitScreen'
+import { activeEffectClips, pictureTracks } from '@shared/effectLayers'
+import MaskHandles, { type MaskHandlesRef } from './MaskHandles'
+import SubjectPicker, { type SubjectPickerRef } from './SubjectPicker'
+import { pointInBox, scaleTransform, snapAxis, type CanvasBox } from '@shared/transformEdit'
 import { useCropEditor } from './CropDialog'
+import { muffleCutoff, MUFFLE_Q_DB } from '@shared/muffle'
+import { playableCleanup, reportMissingCleanup } from '../state/audioCleanupStore'
+import { voiceoverMutesProject } from '../state/voiceoverStore'
 import '../preview.css'
 
 void preloadCaptionFonts()
@@ -24,6 +49,9 @@ const SEEK_DRIFT_THRESHOLD = 0.017
  *  their first frame ahead of time, so a cut / transition / freeze frame doesn't flash black while
  *  a cold element loads. */
 const PRELOAD_AHEAD = 1.5
+/** How long before its cut (or the first frame after a press on play) a clip's muted <video> is told
+ *  to play: about what it takes to show its first new frame. */
+const VIDEO_START_LEAD = 0.045
 /** Long edge of the held-frame snapshot (see frameFor): enough to look right for the few frames
  *  it's shown, small enough to keep one per clip cheap. */
 const HOLD_FRAME_MAX = 1280
@@ -36,6 +64,8 @@ const PLAYBACK_DRIFT_TOLERANCE = 0.12
 /** While free-running, a drift above this (seconds) is treated as a real discontinuity (clip
  *  switch, loop, large scrub) and corrected with a hard seek rather than a playbackRate nudge. */
 const RESYNC_SEEK_THRESHOLD = 0.6
+/** The same for cleaned-up sound playing beside its (muted) video: tight enough for lip sync. */
+const SOUND_DRIFT_TOLERANCE = 0.035
 /** Screen pixels within which a dragged clip's centre snaps to the canvas centre lines. */
 const SNAP_PX = 6
 /** Screen pixels the pointer must travel before a press on a clip becomes a drag (a plain click
@@ -43,15 +73,24 @@ const SNAP_PX = 6
 const DRAG_START_PX = 2
 /** Fullscreen: hide the transport after this long without pointer movement. */
 const FULLSCREEN_IDLE_MS = 2500
+/** Release the audio output after this long without playback (see scheduleAudioIdle). */
+const AUDIO_IDLE_MS = 60_000
+/** Longest a press on play waits for the audio output to open. */
+const AUDIO_START_MAX_MS = 500
+/** Upper bound on the output delay we compensate for (seconds), in case a device reports nonsense. */
+const MAX_SOUND_LEAD = 0.5
 
 /** An in-progress preview gesture: moving a clip, or scaling it from a corner handle. */
 interface PreviewDrag {
   clipId: string
-  mode: 'move' | 'scale'
+  mode: 'move' | 'scale' | 'rotate'
   kind: 'media' | 'text'
   /** Project before the gesture, recorded as one undo step on release. */
   before: Project
   start: ClipTransform
+  /** Clip-local time at press; a keyframed clip gets its keyframe there. */
+  localT: number
+  duration: number
   box: CanvasBox
   /** Pointer position at press, canvas px. */
   px: number
@@ -118,8 +157,10 @@ function findActiveMedia(
  *  the center away from the canvas middle. Clip effects are folded in: geometry effects
  *  (shake/Ken Burns) adjust the draw scale/center before `drawImage`, and pixel effects
  *  (blur/vignette/grain/B&W/flash/mirror) are applied to the drawn region afterward via
- *  applyPostEffects — the same stack the exporter mirrors in shared/effects.ts. */
-function drawContain(
+ *  applyPostEffects — the same stack the exporter mirrors in shared/effects.ts. An overlay clip
+ *  with effects, and any clip with a mask, goes through its own layer first (clipLayer.ts), so
+ *  what's under it stays untouched; `look` also carries green screen and blend mode. */
+export function drawContain(
   ctx: CanvasRenderingContext2D,
   media: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement,
   canvasW: number,
@@ -130,7 +171,9 @@ function drawContain(
   localT: number,
   clipDuration: number,
   crop?: MediaClip['crop'],
-  filter?: MediaClip['filter']
+  filter?: MediaClip['filter'],
+  adjust?: MediaClip['adjust'],
+  look?: ClipLook
 ) {
   const fullW = media instanceof HTMLVideoElement ? media.videoWidth : media instanceof HTMLImageElement ? media.naturalWidth : media.width
   const fullH = media instanceof HTMLVideoElement ? media.videoHeight : media instanceof HTMLImageElement ? media.naturalHeight : media.height
@@ -142,7 +185,9 @@ function drawContain(
   const sy = fullH * c.y
   const mw = Math.max(1, fullW * c.w)
   const mh = Math.max(1, fullH * c.h)
-  const geo = effectGeometry(effects, localT, clipDuration)
+  const layered = needsLayer(look, effects)
+  const ownEffects = !!look?.overlay && layered
+  const geo = effectGeometry(ownEffects ? undefined : effects, localT, clipDuration)
   const fit = Math.min(canvasW / mw, canvasH / mh) * transform.scale * geo.scale
   const w = mw * fit
   const h = mh * fit
@@ -150,19 +195,30 @@ function drawContain(
   const cy = canvasH * (transform.y + geo.dy)
   const rotation = transform.rotation ?? 0
   const flipH = transform.flipH ?? false
-  // Filter: grade the clip's own pixels (at the size they're drawn, capped at the source size)
-  // on the GPU, then draw that instead of the raw frame. Same LUT as export.
-  let img: CanvasImageSource = media
+  // Filter + Adjust: grade the clip's own pixels (at the size they're drawn, capped at the
+  // source size) on the GPU, then draw that instead of the raw frame. Same LUT and passes as
+  // export (shared/grade.ts).
+  let img: TexImageSource & CanvasImageSource = media
   let isx = sx
   let isy = sy
   let imw = mw
   let imh = mh
-  const fdef = filter && filter.intensity > 0 ? filterDef(filter.id) : undefined
-  if (fdef) {
+  let imgW = fullW
+  let imgH = fullH
+  // Green screen first, on the untouched pixels.
+  const keyed = look?.chromaKey ? renderKeyed(media, fullW, fullH, { sx, sy, sw: mw, sh: mh }, look.chromaKey) : null
+  if (keyed) {
+    img = keyed
+    isx = isy = 0
+    imw = imgW = keyed.width
+    imh = imgH = keyed.height
+  }
+  const grade = filter || adjust ? clipGrade(filter, adjust, adjust?.lut ? getParsedLut(adjust.lut.path) : undefined) : null
+  if (grade) {
     const k = Math.min(1, Math.max(Math.abs(w) / mw, Math.abs(h) / mh, 0.25))
     let graded: HTMLCanvasElement | null = null
     try {
-      graded = renderFiltered(media, fullW, fullH, { sx, sy, sw: mw, sh: mh }, mw * k, mh * k, fdef, filter!.intensity, localT)
+      graded = renderGraded(img, imgW, imgH, { sx: isx, sy: isy, sw: imw, sh: imh }, mw * k, mh * k, grade, localT)
     } catch (err) {
       console.warn('[filters] preview grading failed', err)
     }
@@ -174,8 +230,22 @@ function drawContain(
       imh = graded.height
     }
   }
+  if (layered) {
+    const own = renderClipLayer(img, { x: isx, y: isy, w: imw, h: imh }, Math.abs(w), Math.abs(h), Math.max(canvasW, canvasH), look!, effects, localT, clipDuration)
+    img = own.canvas
+    isx = isy = 0
+    imw = own.w
+    imh = own.h
+  }
+  // The main track lies on black, also inside a transition's (transparent) layer.
+  if (look && !look.overlay && (look.chromaKey || look.mask)) {
+    ctx.fillStyle = 'black'
+    ctx.fillRect(0, 0, canvasW, canvasH)
+  }
   const prevAlpha = ctx.globalAlpha
   ctx.globalAlpha = alpha
+  const blend = look?.overlay ? activeBlend(look.blendMode) : null
+  if (blend) ctx.globalCompositeOperation = blend.canvas
   if (rotation !== 0 || flipH) {
     // Rotate/mirror about the clip's center: move the origin there, apply rotation (degrees ->
     // radians) and a horizontal flip (scaleX = -1), then draw centered on the new origin.
@@ -189,35 +259,121 @@ function drawContain(
     ctx.drawImage(img, isx, isy, imw, imh, cx - w / 2, cy - h / 2, w, h)
   }
   ctx.globalAlpha = prevAlpha
+  if (blend) ctx.globalCompositeOperation = 'source-over'
+  if (ownEffects) return
   // Pixel effects operate on the whole canvas region (the frame fills it after contain-fit +
   // any over-scale), so pass the full canvas rect. Mirror/blur read back canvas pixels, which
   // is why this runs after the draw, not before.
-  applyPostEffects(ctx, effects, { x: 0, y: 0, w: canvasW, h: canvasH }, localT)
+  applyPostEffects(ctx, effects, { x: 0, y: 0, w: canvasW, h: canvasH }, localT, clipDuration)
 }
 
-/** Draws a visible error banner instead of leaving a clip silently black/soundless. */
+/** The parts of a clip drawContain handles beyond transform, effects and colour; undefined for a
+ *  plain main-track clip. */
+function clipLook(clip: MediaClip, asset: MediaAsset, overlay: boolean): ClipLook | undefined {
+  if (!overlay && !clip.chromaKey && !clip.mask) return undefined
+  return {
+    clipId: clip.id,
+    overlay,
+    chromaKey: clip.chromaKey,
+    mask: clip.mask,
+    blendMode: clip.blendMode,
+    srcAlpha: asset.kind === 'image' || !!clip.sourceOverride?.hasAlpha,
+    frameW: Math.max(1, (asset.width || 1920) * (clip.crop && !isFullCrop(clip.crop) ? clip.crop.w : 1))
+  }
+}
+
+/** One audio output, shared by all timeline clips. An element playing its sound directly opens an
+ *  output of its own on play(), and its picture waits for the sound to come out (0.15-0.25 s on
+ *  Bluetooth headphones): a short freeze after every cut. Routed through this already running
+ *  context it starts at once, but its clock then ignores the output's delay. So the picture comes
+ *  from a muted <video> and the sound from an <audio> that runs ahead by that delay (soundLead). */
 let audioCtx: AudioContext | null = null
+let lastSoundLead = 0
+let audioRoutingFailed = false
+let audioIdleTimer = 0
 const gainNodes = new WeakMap<HTMLMediaElement, GainNode>()
-/** A gain node for an <audio> element, created on first need. Once an element is routed through
- *  Web Audio it stays routed (createMediaElementSource is one-shot), so the node is kept and set
- *  back to 1 when the volume drops to 100% or below. */
+const sourceNodes = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>()
+const muffleNodes = new WeakMap<HTMLMediaElement, BiquadFilterNode>()
+
+/** The gain node an element plays through, created on first need. Once an element is routed through
+ *  Web Audio it stays routed (createMediaElementSource is one-shot), so the node is kept. Null when
+ *  Web Audio is unavailable: the element then plays its sound directly. */
 function audioGain(el: HTMLMediaElement): GainNode | null {
   const existing = gainNodes.get(el)
   if (existing) return existing
+  if (audioRoutingFailed) return null
   try {
-    audioCtx ??= new AudioContext()
+    if (!audioCtx) {
+      audioCtx = new AudioContext()
+      scheduleAudioIdle()
+    }
     const src = audioCtx.createMediaElementSource(el)
     const gain = audioCtx.createGain()
     src.connect(gain).connect(audioCtx.destination)
     gainNodes.set(el, gain)
-    if (audioCtx.state === 'suspended') void audioCtx.resume()
+    sourceNodes.set(el, src)
     return gain
   } catch (err) {
-    console.warn('[anycut preview] volume above 100% unavailable', err)
+    audioRoutingFailed = true
+    console.warn('[anycut preview] Web Audio unavailable; volume above 100% will not be heard', err)
     return null
   }
 }
 
+/** Muffles an element's sound at `cutoff` Hz, or plays it straight (null). The low-pass filter sits
+ *  between the element and its gain only while it's needed; export applies the same one. */
+function setMuffle(el: HTMLMediaElement, cutoff: number | null) {
+  const src = sourceNodes.get(el)
+  const gain = gainNodes.get(el)
+  if (!src || !gain) return
+  let filter = muffleNodes.get(el)
+  if (cutoff === null) {
+    if (!filter) return
+    src.disconnect()
+    filter.disconnect()
+    src.connect(gain)
+    muffleNodes.delete(el)
+    return
+  }
+  if (!filter) {
+    filter = new BiquadFilterNode(src.context, { type: 'lowpass', frequency: cutoff, Q: MUFFLE_Q_DB })
+    src.disconnect()
+    src.connect(filter).connect(gain)
+    muffleNodes.set(el, filter)
+  } else if (Math.abs(filter.frequency.value - cutoff) > 0.01) {
+    filter.frequency.value = cutoff
+  }
+}
+
+/** Seconds between feeding sound to the shared output and hearing it. Reads 0 while the context
+ *  starts, so the last known value stands in; small wobbles are ignored. */
+function soundLead(): number {
+  if (audioCtx?.state === 'running') {
+    const now = audioCtx.baseLatency + (audioCtx.outputLatency || 0)
+    if (audioCtx.outputLatency > 0 && Math.abs(now - lastSoundLead) > 0.01) lastSoundLead = Math.min(now, MAX_SOUND_LEAD)
+  }
+  return lastSoundLead
+}
+
+/** Routed elements only advance while the context runs, so it must be running whenever we play. */
+function wakeAudio() {
+  window.clearTimeout(audioIdleTimer)
+  if (audioCtx && audioCtx.state !== 'running') {
+    audioCtx.resume().catch((err: unknown) => console.warn('[anycut preview] audio output did not start', err))
+  }
+}
+
+const audioOutputReady = () => !audioCtx || audioCtx.state === 'running'
+
+/** Lets go of the audio device after a while without playback; an open one keeps the Mac awake. */
+function scheduleAudioIdle() {
+  window.clearTimeout(audioIdleTimer)
+  audioIdleTimer = window.setTimeout(() => {
+    if (!useProjectStore.getState().isPlaying) void audioCtx?.suspend()
+  }, AUDIO_IDLE_MS)
+}
+
+/** Draws a visible error banner instead of leaving a clip silently black/soundless. */
 function drawMediaError(ctx: CanvasRenderingContext2D, canvasW: number, canvasH: number, assetName: string, message: string) {
   const padding = 16
   const lineHeight = Math.max(canvasH * 0.028, 16)
@@ -296,10 +452,17 @@ export default function Preview() {
       const clip = track.clips.find((c) => c.id === selectedClipId)
       if (!clip || clip.kind !== 'media') continue
       const asset = project.assets.find((a) => a.id === clip.assetId)
-      return asset && asset.kind !== 'audio' ? clip : null
+      return asset && asset.kind !== 'audio' && !clip.split ? clip : null
     }
     return null
   })()
+  // The bar's keyframe diamond: any selected clip that shows in the picture.
+  const keyTarget = (!previewAssetId && selectedClipId && project.tracks.filter((t) => t.type !== 'audio' && t.type !== 'effect' && !t.locked).flatMap((t) => t.clips).find((c) => c.id === selectedClipId && !(c.kind === 'media' && c.split))) || null
+  useEffect(() => {
+    if (!isPlaying) return
+    wakeAudio()
+    return scheduleAudioIdle
+  }, [isPlaying])
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [controlsIdle, setControlsIdle] = useState(false)
 
@@ -309,6 +472,10 @@ export default function Preview() {
   const audioPoolRef = useRef<Map<string, HTMLAudioElement>>(new Map())
   const rafRef = useRef<number>(0)
   const lastTickRef = useRef<number>(0)
+  // When playback started (rAF ms), or null while paused: the playhead waits soundLead() after
+  // that, so the first sound and the first moving frame come out together.
+  const playStartRef = useRef<number | null>(null)
+  const playRequestRef = useRef<number | null>(null)
   // Standalone playback position (seconds) for a single raw asset being previewed from the
   // MediaBin, independent of the timeline playhead.
   const previewClockRef = useRef<number>(0)
@@ -338,6 +505,11 @@ export default function Preview() {
   const guideHRef = useRef<HTMLDivElement | null>(null)
   const overlayStyleCache = useRef<Map<HTMLElement, string>>(new Map())
   const dragRef = useRef<PreviewDrag | null>(null)
+  // Angle readout shown next to the pointer while the rotate knob is dragged.
+  const angleRef = useRef<HTMLDivElement | null>(null)
+  const maskHandlesRef = useRef<MaskHandlesRef | null>(null)
+  const subjectPickerRef = useRef<SubjectPickerRef | null>(null)
+  const motionPathRef = useRef<MotionPathRef | null>(null)
 
   /** Sets an element's inline style only when it changed (the loop runs every frame). */
   function setCss(el: HTMLElement | null, css: string) {
@@ -369,7 +541,7 @@ export default function Preview() {
     if (clip.kind === 'text') {
       const b = textBlockBounds.get(clip.id)
       if (!b) return null
-      return { cx: b.x + b.w / 2, cy: b.y + b.h / 2, w: b.w, h: b.h, rot: 0 }
+      return { cx: b.x + b.w / 2, cy: b.y + b.h / 2, w: b.w, h: b.h, rot: transformAt(clip.transform, t - clip.start).rotation }
     }
     if (clip.kind !== 'media') return null
     const asset = project.assets.find((a) => a.id === clip.assetId)
@@ -379,9 +551,9 @@ export default function Preview() {
     const c = clip.crop && !isFullCrop(clip.crop) ? clip.crop : { x: 0, y: 0, w: 1, h: 1 }
     const mw = Math.max(1, size.w * c.w)
     const mh = Math.max(1, size.h * c.h)
-    const tf = interpolateTransform(animatedTransformCached(clip), t - clip.start)
+    const tf = interpolateTransform(clipTransform(project, clip), t - clip.start)
     const fit = Math.min(W / mw, H / mh) * tf.scale
-    return { cx: W * tf.x, cy: H * tf.y, w: mw * fit, h: mh * fit, rot: clip.transform.rotation ?? 0 }
+    return { cx: W * tf.x, cy: H * tf.y, w: mw * fit, h: mh * fit, rot: tf.rotation ?? clip.transform.rotation ?? 0 }
   }
 
   /** Clips under canvas point (px, py) at time t, topmost first: text (always drawn last), then
@@ -391,9 +563,9 @@ export default function Preview() {
     const hits: Clip[] = []
     const scan = (type: Track['type']) => {
       for (const track of [...project.tracks].reverse()) {
-        if (track.type !== type || track.hidden) continue
+        if (track.type !== type || track.hidden || track.locked) continue
         for (const clip of [...track.clips].reverse()) {
-          if (type === 'video' && clip.kind === 'media' && interpolateTransform(animatedTransformCached(clip), t - clip.start).opacity <= 0.01) continue
+          if (type === 'video' && clip.kind === 'media' && interpolateTransform(clipTransform(project, clip), t - clip.start).opacity <= 0.01) continue
           const box = clipBoxAt(project, clip, t)
           if (box && pointInBox(box, px, py)) hits.push(clip)
         }
@@ -406,7 +578,7 @@ export default function Preview() {
 
   function findClipById(project: Project, clipId: string): Clip | null {
     for (const track of project.tracks) {
-      if (track.hidden || (track.type !== 'video' && track.type !== 'text')) continue
+      if (track.hidden || track.locked || (track.type !== 'video' && track.type !== 'text')) continue
       const clip = track.clips.find((c) => c.id === clipId)
       if (clip) return clip
     }
@@ -440,6 +612,11 @@ export default function Preview() {
     const k = cw / W
     const clip = !state.previewAssetId && state.selectedClipId ? findClipById(state.project, state.selectedClipId) : null
     const box = clip && k > 0 ? clipBoxAt(state.project, clip, t) : null
+    if (selBoxRef.current) {
+      const kind = clip?.kind === 'media' ? 'media' : 'text'
+      if (selBoxRef.current.dataset.kind !== kind) selBoxRef.current.dataset.kind = kind
+      selBoxRef.current.toggleAttribute('data-split', clip?.kind === 'media' && !!clip.split)
+    }
     if (!box) {
       setCss(selBoxRef.current, 'display:none')
     } else {
@@ -450,8 +627,11 @@ export default function Preview() {
         `left:${(box.cx * k - w / 2).toFixed(1)}px;top:${(box.cy * k - h / 2).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;transform:rotate(${box.rot}deg)`
       )
     }
+    maskHandlesRef.current?.sync(clip, box, k)
+    subjectPickerRef.current?.sync(clip, box, k)
+    motionPathRef.current?.sync(state.project, clip, box, k, clip ? t - clip.start : 0)
     const td = useTrackingUi.getState().draft
-    if (td && td.textClipId === state.selectedClipId) {
+    if (td && td.clipId === state.selectedClipId) {
       setCss(trackBoxRef.current, `left:${((td.cx - td.w / 2) * k).toFixed(1)}px;top:${((td.cy - td.h / 2) * k).toFixed(1)}px;width:${(td.w * k).toFixed(1)}px;height:${(td.h * k).toFixed(1)}px`)
       setCss(trackHintRef.current, '')
       // The text's own selection box would sit on top of it; hide it while placing the box.
@@ -513,13 +693,15 @@ export default function Preview() {
     const { rect, k } = geo
     const px = (e.clientX - rect.left) / k
     const py = (e.clientY - rect.top) / k
-    const t = state.playhead
     const project = state.project
+    if (startKeyframeDot(e, px, py)) return
+    const t = state.playhead
     const corner = (e.target as HTMLElement).closest('[data-corner]') !== null
+    const rotateKnob = (e.target as HTMLElement).closest('[data-rotate]') !== null
     const selected = state.selectedClipId ? findClipById(project, state.selectedClipId) : null
     const selectedBox = selected ? clipBoxAt(project, selected, t) : null
     let target: Clip | null = null
-    if (selected && selectedBox && (corner || pointInBox(selectedBox, px, py, 2 / k))) target = selected
+    if (selected && selectedBox && (corner || rotateKnob || pointInBox(selectedBox, px, py, 2 / k))) target = selected
     else target = clipsUnder(project, t, px, py)[0] ?? null
     if (!target) {
       if (state.selectedClipId) state.selectClip(null)
@@ -528,12 +710,15 @@ export default function Preview() {
     if (target.id !== state.selectedClipId) state.selectClip(target.id)
     const box = clipBoxAt(project, target, t)
     if (!box) return
+    if (target.kind === 'media' && target.split) return dragPane(e, target, box, corner && target === selected, px, py)
     dragRef.current = {
       clipId: target.id,
-      mode: corner && target === selected ? 'scale' : 'move',
+      mode: target === selected && rotateKnob ? 'rotate' : corner && target === selected ? 'scale' : 'move',
       kind: target.kind === 'text' ? 'text' : 'media',
       before: project,
       start: target.transform,
+      localT: t - target.start,
+      duration: target.duration,
       box,
       px,
       py,
@@ -543,6 +728,76 @@ export default function Preview() {
       snapX: false,
       snapY: false
     }
+    followDrag()
+  }
+
+  /** Drag on a split-screen side: moves the picture inside it or, from a corner, zooms it. */
+  function dragPane(e: React.PointerEvent, clip: MediaClip, box: CanvasBox, zooming: boolean, px: number, py: number) {
+    const before = useProjectStore.getState().project
+    const asset = before.assets.find((a) => a.id === clip.assetId)
+    if (!asset) return
+    const { clientX, clientY } = e
+    const reach = Math.max(1, Math.hypot(px - box.cx, py - box.cy))
+    let active = false
+    const onMove = (ev: PointerEvent) => {
+      if (!active && Math.hypot(ev.clientX - clientX, ev.clientY - clientY) < DRAG_START_PX) return
+      active = true
+      const s = useProjectStore.getState()
+      const g = overlayScale(s.project)
+      if (!g) return
+      const qx = (ev.clientX - g.rect.left) / g.k
+      const qy = (ev.clientY - g.rect.top) / g.k
+      if (zooming) s.setPaneView(clip.id, { zoom: Math.min(MAX_PANE_ZOOM, Math.max(1, (clip.split!.zoom * Math.hypot(qx - box.cx, qy - box.cy)) / reach)) })
+      else s.setPaneView(clip.id, panPane(clip, asset, s.project.canvas, qx - px, qy - py))
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      if (active) useProjectStore.getState().recordUndoPoint(before)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  /** Press on a motion-path dot: go to that keyframe, and drag it like the clip itself. */
+  function startKeyframeDot(e: React.PointerEvent, px: number, py: number): boolean {
+    const dot = (e.target as HTMLElement).closest('[data-keyframe]')
+    const state = useProjectStore.getState()
+    const clip = dot && state.selectedClipId ? findClipById(state.project, state.selectedClipId) : null
+    const kf = clip?.transform.keyframes?.[Number(dot!.getAttribute('data-keyframe'))]
+    const box = clip && clipBoxAt(state.project, clip, state.playhead)
+    if (!clip || !kf || !box) return false
+    const shown = transformAt(clip.transform, state.playhead - clip.start)
+    const { x: cx, y: cy } = centreOnCanvas(clip.kind, kf, state.project.canvas, { w: box.w / shown.scale, h: box.h / shown.scale })
+    const grow = kf.scale / shown.scale
+    if (state.isPlaying) state.setIsPlaying(false)
+    useKeyframeSelection.setState({ selected: { clipId: clip.id, kind: 'transform', time: kf.time } })
+    seekInClip(clip, kf.time)
+    dragRef.current = {
+      clipId: clip.id,
+      mode: 'move',
+      kind: clip.kind === 'text' ? 'text' : 'media',
+      before: state.project,
+      start: clip.transform,
+      localT: kf.time,
+      duration: clip.duration,
+      box: { cx, cy, w: box.w * grow, h: box.h * grow, rot: kf.rotation ?? 0 },
+      px,
+      py,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      active: false,
+      snapX: false,
+      snapY: false
+    }
+    followDrag()
+    return true
+  }
+
+  /** Runs dragRef's gesture until the pointer is let go. */
+  function followDrag() {
     const onMove = (ev: PointerEvent) => {
       const drag = dragRef.current
       if (!drag) return
@@ -553,11 +808,42 @@ export default function Preview() {
       if (!g) return
       const qx = (ev.clientX - g.rect.left) / g.k
       const qy = (ev.clientY - g.rect.top) / g.k
-      const { width: W, height: H } = s.project.canvas
+      const { width: W, height: H, fps } = s.project.canvas
+      // Keyframed clips change at the playhead only, which mustn't run on under the drag.
+      const keyed = !!drag.start.keyframes?.length
+      if (keyed && s.isPlaying) s.setIsPlaying(false)
+      const from = transformAt(drag.start, drag.localT)
+      const apply = (patch: Partial<typeof from>) => s.setClipTransform(drag.clipId, editTransformAt(drag.start, drag.localT, drag.duration, fps, patch))
+      if (drag.mode === 'rotate') {
+        // The knob turns the clip about its centre by the pointer's swept angle. It snaps to
+        // every 90° within 4°; Shift steps by 15°.
+        const a0 = Math.atan2(drag.py - drag.box.cy, drag.px - drag.box.cx)
+        const a1 = Math.atan2(qy - drag.box.cy, qx - drag.box.cx)
+        // Swept angle in -180..180, so crossing the atan2 seam doesn't add a turn.
+        const swept = ((((a1 - a0) * 180) / Math.PI + 540) % 360) - 180
+        let deg = from.rotation + swept
+        const live = keyed ? findClipById(s.project, drag.clipId) : null
+        // Keyframed: count full turns, so dragging right round makes the clip spin.
+        if (live) deg += 360 * Math.round((transformAt(live.transform, drag.localT).rotation - deg) / 360)
+        if (ev.shiftKey) deg = Math.round(deg / 15) * 15
+        else {
+          const right = Math.round(deg / 90) * 90
+          if (Math.abs(deg - right) < 4) deg = right
+        }
+        const rotation = Math.round((((deg % 360) + 360) % 360) * 10) / 10
+        // A keyframe keeps the unwrapped angle: 350° to 370° is a small turn, 350° to 10° isn't.
+        apply({ rotation: keyed ? Math.round(deg * 10) / 10 : rotation === 360 ? 0 : rotation })
+        const label = angleRef.current
+        if (label) {
+          label.textContent = `${Math.round(rotation) % 360}°`
+          label.style.cssText = `left:${(qx * g.k).toFixed(1)}px;top:${(qy * g.k - 28).toFixed(1)}px`
+        }
+        return
+      }
       if (drag.mode === 'scale') {
         const d0 = Math.hypot(drag.px - drag.box.cx, drag.py - drag.box.cy)
         const d1 = Math.hypot(qx - drag.box.cx, qy - drag.box.cy)
-        s.setClipTransform(drag.clipId, scaleTransform(drag.start, d1 / Math.max(d0, 1)))
+        apply({ scale: scaleTransform({ ...from }, d1 / Math.max(d0, 1)).scale })
         return
       }
       const sx = snapAxis(drag.box.cx + qx - drag.px, W / 2, SNAP_PX / g.k)
@@ -572,7 +858,7 @@ export default function Preview() {
       const spanY = drag.kind === 'text' ? H - drag.box.h : H
       const fx = Math.abs(spanX) > 1 ? dxPx / spanX : 0
       const fy = Math.abs(spanY) > 1 ? dyPx / spanY : 0
-      s.setClipTransform(drag.clipId, offsetTransform(drag.start, fx, fy))
+      apply({ x: from.x + fx, y: from.y + fy })
     }
     const onUp = () => {
       window.removeEventListener('pointermove', onMove)
@@ -580,6 +866,7 @@ export default function Preview() {
       window.removeEventListener('pointercancel', onUp)
       const drag = dragRef.current
       dragRef.current = null
+      if (angleRef.current) angleRef.current.style.cssText = 'display:none'
       // One undo step for the whole gesture (the live updates above recorded none).
       if (drag?.active) useProjectStore.getState().recordUndoPoint(drag.before)
     }
@@ -713,25 +1000,41 @@ export default function Preview() {
     return el
   }
 
+  /** Points an <audio> element at the clip's cleaned-up sound when it has one, else at the same
+   *  file as playableUrl. */
+  function setSoundSource(el: HTMLAudioElement, clip: MediaClip, asset: MediaAsset): boolean {
+    const cleaned = playableCleanup(clip)
+    const url = cleaned ? window.api.fileUrl(cleaned) : playableUrl(asset, clip)
+    if (el.src === url) return false
+    el.dataset.cleaned = cleaned ?? ''
+    el.src = url
+    return true
+  }
+
   function getAudioEl(clip: MediaClip, asset: MediaAsset): HTMLAudioElement {
     let el = audioPoolRef.current.get(clip.id)
     if (!el) {
       el = document.createElement('audio')
       // CORS-clean so it can feed a Web Audio gain node (volumes above 100%; see audioGain).
       el.crossOrigin = 'anonymous'
-      el.src = playableUrl(asset, clip)
+      setSoundSource(el, clip, asset)
       el.preload = 'auto'
       el.addEventListener('error', () => {
+        // The cleaned file is gone: the next frame plays the original sound instead.
+        if (el!.dataset.cleaned) return reportMissingCleanup(el!.dataset.cleaned)
+        // A video whose sound can't be played still shows its picture.
+        if (asset.kind === 'video') return console.warn(`[anycut preview] no sound for "${asset.name}"`)
         const reason = el!.error ? mediaErrorReason(el!.error.code) : 'failed to load'
         reportMediaError(clip.id, asset.name, `audio ${reason}`)
       })
       el.addEventListener('loadeddata', () => errorsRef.current.delete(clip.id))
       audioPoolRef.current.set(clip.id, el)
-    } else if (el.src !== playableUrl(asset, clip)) {
+    } else {
       const t = el.currentTime
-      el.src = playableUrl(asset, clip)
-      el.currentTime = t
-      errorsRef.current.delete(clip.id)
+      if (setSoundSource(el, clip, asset)) {
+        el.currentTime = t
+        errorsRef.current.delete(clip.id)
+      }
     }
     return el
   }
@@ -762,7 +1065,9 @@ export default function Preview() {
     clip?: MediaClip,
     assetName?: string,
     nativeRate = 1,
-    canFreeRun = false
+    canFreeRun = false,
+    driftTolerance = PLAYBACK_DRIFT_TOLERANCE,
+    routed = true
   ) {
     const clamped = Math.min(Math.max(desiredSourceTime, 0), Math.max(maxTime - 0.03, 0))
     const drift = el.currentTime - clamped
@@ -773,7 +1078,7 @@ export default function Preview() {
       if (Math.abs(drift) > RESYNC_SEEK_THRESHOLD) {
         el.currentTime = clamped
         el.playbackRate = nativeRate
-      } else if (Math.abs(drift) > PLAYBACK_DRIFT_TOLERANCE) {
+      } else if (Math.abs(drift) > driftTolerance) {
         // Speed the element up slightly when it's behind, slow it when ahead, so it converges
         // on the timeline without a seek. Clamped to a tiny ±8% so it's imperceptible.
         const correction = drift < 0 ? 1.08 : 0.92
@@ -794,16 +1099,16 @@ export default function Preview() {
     // with the speed like tape. Matches export (atempo vs asetrate).
     const keepPitch = !clip?.changeAudioPitch
     if (el.preservesPitch !== keepPitch) el.preservesPitch = keepPitch
-    el.muted = shouldMute
-    if (volume > 1 && el.crossOrigin === 'anonymous') {
+    el.muted = shouldMute || voiceoverMutesProject()
+    const g = routed ? audioGain(el) : null
+    if (g) setMuffle(el, clip ? muffleCutoff(clip) : null)
+    if (volume > 1 && g) {
       // <audio>.volume stops at 1: louder than 100% (the timeline's volume line goes to 200%,
       // like CapCut) goes through a Web Audio gain node, as export's volume filter does.
       el.volume = 1
-      const g = audioGain(el)
-      if (g) g.gain.value = Math.min(volume, 4)
+      g.gain.value = Math.min(volume, 4)
     } else {
       el.volume = Math.min(Math.max(volume, 0), 1)
-      const g = gainNodes.get(el)
       if (g) g.gain.value = 1
     }
     if (isPlaying) {
@@ -880,7 +1185,7 @@ export default function Preview() {
             if (maxT && previewClockRef.current >= maxT) useProjectStore.setState({ isPlaying: false })
           }
           lastTickRef.current = nowMs
-          syncMediaElement(el, previewClockRef.current, maxT || 1e9, state.isPlaying, false, 1, pseudo, asset.name, 1, state.isPlaying)
+          syncMediaElement(el, previewClockRef.current, maxT || 1e9, state.isPlaying, false, 1, pseudo, asset.name, 1, state.isPlaying, PLAYBACK_DRIFT_TOLERANCE, false)
           const frame = frameFor(pseudo.id, asset.id, el)
           if (frame) drawContain(ctx, frame, width, height, 1, tf, undefined, 0, asset.duration || 1)
           const err = errorsRef.current.get(pseudo.id)
@@ -900,7 +1205,17 @@ export default function Preview() {
     let t = state.playhead
     const duration = projectDuration(project)
 
-    if (state.isPlaying) {
+    const lead = soundLead()
+    if (!state.isPlaying) playStartRef.current = playRequestRef.current = null
+    else {
+      // An output that was let go while idle takes a moment to open again.
+      playRequestRef.current ??= nowMs
+      if (audioOutputReady() || nowMs - playRequestRef.current > AUDIO_START_MAX_MS) playStartRef.current ??= nowMs
+    }
+    const wait = !state.isPlaying ? 0 : playStartRef.current === null ? Math.max(lead, 0.001) : Math.max(0, lead - (nowMs - playStartRef.current) / 1000)
+    // Playing, and past the wait for the first sound to come out.
+    const rolling = state.isPlaying && wait === 0
+    if (rolling) {
       const last = lastTickRef.current || nowMs
       const dt = Math.min((nowMs - last) / 1000, 0.1)
       t = Math.min(t + dt, duration)
@@ -910,29 +1225,29 @@ export default function Preview() {
       }
     }
     lastTickRef.current = nowMs
+    // The moment whose sound has to be fed to the output now, to be heard at t.
+    const soundT = state.isPlaying ? t + lead - wait : t
 
     ctx.fillStyle = 'black'
     ctx.fillRect(0, 0, width, height)
 
     const assetById = new Map(project.assets.map((a) => [a.id, a]))
     const liveClipIds = new Set<string>()
+    // Export builds on the first visible video track; everything above it is an overlay.
+    const picking = useKeyPicker.getState().clipId
+    const mainTrackId = project.tracks.find((tr) => tr.type === 'video' && !tr.hidden)?.id
+    const liveAudioIds = new Set<string>()
 
-    for (const track of project.tracks) {
-      if (track.type !== 'video' || track.hidden) continue
+    for (const track of pictureTracks(project.tracks)) {
+      if (track.type === 'effect') {
+        for (const layer of activeEffectClips(track, t)) applyEffectLayer(ctx, width, height, layer.effects, t - layer.start, layer.duration, { id: layer.id, fps: project.canvas.fps, playing: state.isPlaying })
+        continue
+      }
       const { items: active, transition: activeTransition } = findActiveMedia(track, assetById, t)
       // While a transition runs, each of the two clips draws into its own offscreen layer; they
       // are composited per transition type after the loop.
       const inTransition = activeTransition !== null && active.some((a) => a.layer !== undefined)
-      // Both clips stay audible through a transition: an equal-power crossfade (outgoing ×
-      // cos, incoming × sin of the progress), the same qsin curve export's afade uses.
-      const transitionGain = new Map<string, number>()
-      if (inTransition && activeTransition) {
-        const p = Math.min(Math.max(activeTransition.progress, 0), 1)
-        for (const a of active) {
-          if (a.layer === 0) transitionGain.set(a.clip.id, Math.cos((p * Math.PI) / 2))
-          else if (a.layer === 1) transitionGain.set(a.clip.id, Math.sin((p * Math.PI) / 2))
-        }
-      }
+      let pop: PopLayers | null = null
       for (const { clip, asset, alpha, layer } of active) {
         const target = inTransition && layer !== undefined ? getTransitionLayer(layer, width, height) ?? ctx : ctx
         if (state.missingAssetIds.includes(asset.id)) {
@@ -942,35 +1257,58 @@ export default function Preview() {
         const localT = t - clip.start
         // Animation presets ride on the transform as baked keyframes (shared/animations.ts), the
         // same ones export plays.
-        const interp = interpolateTransform(animatedTransformCached(clip), localT)
-        // interpolateTransform only drives x/y/scale/opacity; rotation/flipH are static, read
-        // straight from the clip transform so the preview matches export.
-        const tf = { ...interp, rotation: clip.transform.rotation ?? 0, flipH: clip.transform.flipH ?? false }
+        // Choppy shutter: the picture stays on an earlier frame, with its effects (and on the main
+        // track its movement) as they were then, like export.
+        const choppy = picking === clip.id ? undefined : choppyEffect(clip.effects)
+        const { fps } = project.canvas
+        const clipFrame = Math.floor(localT * fps + 1e-3)
+        const heldFrame = choppy ? choppyHeldFrame(choppy, clipFrame, fps) : clipFrame
+        const pictureT = choppy ? heldFrame / fps : localT
+        const interp = interpolateTransform(clipTransform(project, clip), track.id === mainTrackId ? pictureT : localT)
+        // Rotation is static unless keyframes carry it; flipH always is.
+        const tf = { rotation: clip.transform.rotation ?? 0, ...interp, flipH: clip.transform.flipH ?? false }
         // Fade handles: the clip fades from/to black on the main track (the canvas is black under
         // it) and from/to transparent on overlays, and its sound with it, as in export.
         const fade = clipFadeGain(clip, localT)
-        const finalAlpha = alpha * tf.opacity * fade
+        // Picking a green screen colour shows the clip plain, so the colour is the footage's own.
+        const plain = picking === clip.id
+        const finalAlpha = plain ? 1 : alpha * tf.opacity * fade
+        const draw = (frame: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement) =>
+          plain
+            ? drawContain(target, frame, width, height, finalAlpha, tf, undefined, localT, clip.duration, clip.crop)
+            : drawContain(target, frame, width, height, finalAlpha, tf, clip.effects, pictureT, clip.duration, clip.crop, clip.filter, clip.adjust, clipLook(clip, asset, track.id !== mainTrackId))
+        if (activeTransition?.type === 'popshots' && layer === 1) {
+          // The snapped still: the clip as it looks on its first frame, and the shape to cut it to.
+          const images = popImages(clip, asset)
+          if (images) {
+            const opening = openingTransform(clipTransform(project, clip))
+            const still = popSurface('still', width, height)
+            drawContain(still, images.still, width, height, 1, opening, clip.effects, 0, clip.duration, clip.crop, clip.filter, clip.adjust, clipLook(clip, asset, false))
+            const shape = images.shape && popSurface('shape', width, height)
+            if (images.shape && shape) drawContain(shape, images.shape, width, height, 1, opening, undefined, 0, clip.duration, clip.crop)
+            pop = { still: still.canvas, shape: shape?.canvas ?? null }
+          }
+        }
         if (asset.kind === 'image') {
           const img = getImageEl(asset)
-          if (img.complete) drawContain(target, img, width, height, finalAlpha, tf, clip.effects, localT, clip.duration, clip.crop, clip.filter)
+          if (img.complete) draw(img)
           continue
         }
         const video = getVideoEl(clip, asset)
         liveClipIds.add(clip.id)
-        const desired = sourceTimeFor(clip, localT)
-        const mute = clip.muted || clip.volume <= 0
-        const volume = clip.volume * (transitionGain.get(clip.id) ?? 1) * fade
         // A clip lets its <video> free-run (no per-frame seeking — the .mov flicker fix) whenever
         // it plays forward: playing, not frozen, not reversed. A speed curve is piecewise-constant,
         // so it free-runs too, at the current segment's rate (clipSpeedAt); seeking every few
         // frames to follow the curve is what made curves flash black.
-        const canFreeRun = state.isPlaying && !clip.frozen && !clip.reversed
+        const canFreeRun = state.isPlaying && wait < VIDEO_START_LEAD && !clip.frozen && !clip.reversed
         const nativeRate = clipSpeedAt(clip, localT)
+        const desired = sourceTimeFor(clip, canFreeRun ? localT : pictureT)
         // Frozen clips hold a single source frame: seek there once, never actually play. Reversed
         // clips can't play (no negative playbackRate): they're seek-driven, element paused.
-        syncMediaElement(video, desired, asset.duration, state.isPlaying && !clip.frozen && !clip.reversed, mute, volume, clip, asset.name, nativeRate, canFreeRun)
+        // Muted: the sound comes from the clip's <audio> element, below.
+        syncMediaElement(video, desired, asset.duration, canFreeRun, true, 0, clip, asset.name, nativeRate, canFreeRun, PLAYBACK_DRIFT_TOLERANCE, false)
         const frame = frameFor(clip.id, asset.id, video)
-        if (frame) drawContain(target, frame, width, height, finalAlpha, tf, clip.effects, localT, clip.duration, clip.crop, clip.filter)
+        if (frame) draw(choppy && !clip.frozen ? choppyFrame(clip.id, frame, clipFrame, heldFrame, `${video.src}|${sourceTimeFor(clip, pictureT).toFixed(3)}`, choppySmearFrames(choppy, fps), state.isPlaying) : frame)
         if (video.readyState >= 2) {
           if (video.videoWidth > 0 && video.videoHeight > 0) {
             zeroSizeStartRef.current.delete(clip.id)
@@ -986,53 +1324,102 @@ export default function Preview() {
         if (err) drawMediaError(ctx, width, height, asset.name, err)
       }
       if (inTransition && activeTransition) {
-        compositeTransition(ctx, transitionLayerCanvas(0), transitionLayerCanvas(1), activeTransition.type, activeTransition.progress, width, height)
+        compositeTransition(ctx, transitionLayerCanvas(0), transitionLayerCanvas(1), activeTransition.type, activeTransition.progress, width, height, pop)
       }
     }
 
+    const startingIds = new Set<string>()
     // Warm up clips about to start: load their <video>, park it on the first frame and snapshot
     // it, so the cut into them never shows black while a cold element loads.
     for (const track of project.tracks) {
       if (track.type !== 'video' || track.hidden) continue
       for (const clip of track.clips) {
-        if (clip.kind !== 'media' || clip.disabled || liveClipIds.has(clip.id)) continue
+        if (clip.kind !== 'media' || clip.disabled) continue
+        // What a transition draws with is fetched as soon as it's on the timeline.
+        const joins = clip.transitionIn?.type
+        if (joins && isPlateTransition(joins)) preloadPlates(joins, width, height)
+        const popAsset = joins === 'popshots' ? assetById.get(clip.assetId) : undefined
+        if (popAsset && !state.missingAssetIds.includes(popAsset.id)) popImages(clip, popAsset)
+        if (liveClipIds.has(clip.id)) continue
         // Transitions start the incoming clip early, so look ahead from its transition start too.
         const lead = clip.start - t
         if (lead < -0.05 || lead > PRELOAD_AHEAD) continue
         const asset = assetById.get(clip.assetId)
         if (!asset || asset.kind !== 'video' || state.missingAssetIds.includes(asset.id)) continue
         const video = getVideoEl(clip, asset)
-        syncMediaElement(video, sourceTimeFor(clip, 0), asset.duration, false, true, 0, clip, asset.name)
+        const start = rolling && lead > 0 && lead < VIDEO_START_LEAD && !clip.frozen && !clip.reversed
+        syncMediaElement(video, sourceTimeFor(clip, 0), asset.duration, start, true, 0, clip, asset.name, clipSpeedAt(clip, 0), start, PLAYBACK_DRIFT_TOLERANCE, false)
+        if (start) startingIds.add(clip.id)
         frameFor(clip.id, asset.id, video)
+      }
+    }
+
+    // Sound of the video tracks' clips, from their own <audio> elements, ahead of the picture.
+    for (const track of project.tracks) {
+      if (track.type !== 'video' || track.hidden) continue
+      const { items, transition } = findActiveMedia(track, assetById, soundT)
+      for (const { clip, asset, layer } of items) {
+        if (asset.kind !== 'video' || !asset.hasAudio || clip.frozen || clip.reversed || state.missingAssetIds.includes(asset.id)) continue
+        const soundEl = getAudioEl(clip, asset)
+        if (soundEl.error) continue
+        liveAudioIds.add(clip.id)
+        const localT = soundT - clip.start
+        let desired = sourceTimeFor(clip, localT)
+        // Follow the picture's own clock rather than the timeline's, so the lips stay in sync.
+        const video = liveClipIds.has(clip.id) ? videoPoolRef.current.get(clip.id) : undefined
+        if (rolling && video && !video.paused && !video.seeking && video.readyState >= 2) {
+          const off = video.currentTime - sourceTimeFor(clip, t - clip.start)
+          if (Math.abs(off) < RESYNC_SEEK_THRESHOLD) desired += off
+        }
+        // Both clips stay audible through a transition: an equal-power crossfade (outgoing ×
+        // cos, incoming × sin of the progress), the same qsin curve export's afade uses.
+        const p = transition ? Math.min(Math.max(transition.progress, 0), 1) : 0
+        const cross = layer === 0 ? Math.cos((p * Math.PI) / 2) : layer === 1 ? Math.sin((p * Math.PI) / 2) : 1
+        const clipVolume = clipVolumeAt(clip, localT)
+        const mute = track.muted || clip.muted || clipVolume <= 0
+        syncMediaElement(soundEl, desired, asset.duration, state.isPlaying, mute, clipVolume * cross * clipAudioFadeGain(clip, localT), clip, undefined, clipSpeedAt(clip, localT), state.isPlaying, SOUND_DRIFT_TOLERANCE)
+      }
+    }
+
+    // Park the sound of clips about to start on its first sample, so it starts on time.
+    for (const track of project.tracks) {
+      if (track.type === 'text' || track.hidden || track.muted) continue
+      for (const clip of track.clips) {
+        if (clip.kind !== 'media' || clip.disabled || clip.frozen || clip.reversed || liveAudioIds.has(clip.id)) continue
+        const ahead = clip.start - soundT
+        if (ahead <= 0 || ahead > PRELOAD_AHEAD) continue
+        const asset = assetById.get(clip.assetId)
+        if (!asset?.hasAudio || state.missingAssetIds.includes(asset.id)) continue
+        const el = getAudioEl(clip, asset)
+        if (!el.error) syncMediaElement(el, sourceTimeFor(clip, 0), asset.duration, false, true, 0, clip)
       }
     }
 
     // Pause/mute any pooled video elements that aren't currently active.
     for (const [clipId, el] of videoPoolRef.current) {
-      if (!liveClipIds.has(clipId) && !el.paused) el.pause()
+      if (!liveClipIds.has(clipId) && !startingIds.has(clipId) && !el.paused) el.pause()
     }
 
-    const liveAudioIds = new Set<string>()
     for (const track of project.tracks) {
       if (track.type !== 'audio' || track.muted) continue
       for (const clip of track.clips) {
         if (clip.kind !== 'media' || clip.disabled) continue
-        if (t < clip.start || t >= clip.start + clip.duration) continue
+        if (soundT < clip.start || soundT >= clip.start + clip.duration) continue
         const asset = assetById.get(clip.assetId)
         if (!asset) continue
         if (state.missingAssetIds.includes(asset.id)) continue
         const audioEl = getAudioEl(clip, asset)
         liveAudioIds.add(clip.id)
-        const desired = sourceTimeFor(clip, t - clip.start)
+        const desired = sourceTimeFor(clip, soundT - clip.start)
         const canFreeRun = state.isPlaying && !clip.frozen && !clip.reversed
-        const nativeRate = clipSpeedAt(clip, t - clip.start)
+        const nativeRate = clipSpeedAt(clip, soundT - clip.start)
         syncMediaElement(
           audioEl,
           desired,
           asset.duration,
           state.isPlaying && !clip.frozen && !clip.reversed,
-          clip.muted || clip.volume <= 0,
-          clip.volume * clipAudioFadeGain(clip, t - clip.start),
+          clip.muted || clipVolumeAt(clip, soundT - clip.start) <= 0,
+          clipVolumeAt(clip, soundT - clip.start) * clipAudioFadeGain(clip, soundT - clip.start),
           clip,
           asset.name,
           nativeRate,
@@ -1067,6 +1454,7 @@ export default function Preview() {
       className={`preview-canvas-wrap ${isFullscreen ? 'is-fullscreen' : ''} ${controlsIdle ? 'controls-idle' : ''}`}
       onPointerMove={wakeControls}
     >
+      <div className="pv-stage">
       <canvas ref={canvasRef} className="preview-canvas" />
       <div ref={overlayRef} className="pv-overlay" onPointerDown={onOverlayPointerDown}>
         <div ref={guideVRef} className="pv-guide pv-guide-v" style={{ display: 'none' }} />
@@ -1075,7 +1463,19 @@ export default function Preview() {
           {(['nw', 'ne', 'sw', 'se'] as const).map((c) => (
             <div key={c} className={`pv-handle ${c}`} data-corner={c} />
           ))}
+          <div className="pv-rotate" data-rotate title="Rotate (Shift: 15° steps)">
+            <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              <path d="M13.2 1.8v3.4H9.8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </div>
         </div>
+        <div ref={angleRef} className="pv-angle" style={{ display: 'none' }} />
+        {!isFullscreen && <SplitDivider />}
+        <MaskHandles ref={maskHandlesRef} />
+        <MotionPathOverlay ref={motionPathRef} />
+        <KeyPickerOverlay canvasRef={canvasRef} />
+        <SubjectPicker ref={subjectPickerRef} />
         <div ref={trackHintRef} className="pv-track-hint" style={{ display: 'none' }}>
           Move the box to the area you want to track
         </div>
@@ -1085,6 +1485,9 @@ export default function Preview() {
           ))}
         </div>
       </div>
+      </div>
+      {/* Its own row under the picture, so it never covers it (full screen floats it instead). */}
+      <div className="pv-bar">
       <div className="preview-controls">
         <button
           className="preview-skip"
@@ -1118,6 +1521,7 @@ export default function Preview() {
         </div>
       </div>
       <div className="pv-tools">
+        {keyTarget && !isFullscreen && <PreviewKeyframeButton clip={keyTarget} />}
         {cropTarget && !isFullscreen && (
           <button className="pv-tool" title="Crop" aria-label="Crop" onMouseDown={noFocus} onClick={() => useCropEditor.getState().open(cropTarget.id)}>
             <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1144,6 +1548,7 @@ export default function Preview() {
             </svg>
           )}
         </button>
+      </div>
       </div>
     </div>
   )

@@ -3,8 +3,9 @@ import { useProjectStore } from '../state/projectStore'
 import { useTrackingUi } from '../state/trackingStore'
 import { pushMediaError, useToastStore } from '../state/toastStore'
 import { textBlockBounds } from '../textRender'
-import { sourceTimeFor, type MediaAsset, type MediaClip, type Project, type TextClip } from '@shared/types'
-import { boxAtSource, canvasBoxToFrame, findMediaClip, frameToCanvas, type TrackDirection } from '@shared/tracking'
+import { interpolateTransform, sourceTimeFor, type MediaAsset, type MediaClip, type Project, type TextClip } from '@shared/types'
+import { findLayer } from '@shared/stabilize'
+import { boxAtSource, canvasBoxToFrame, clipTransform, findMediaClip, frameToCanvas, type TrackDirection } from '@shared/tracking'
 
 const DIRECTIONS: { id: TrackDirection; label: string }[] = [
   { id: 'both', label: 'Both' },
@@ -12,12 +13,13 @@ const DIRECTIONS: { id: TrackDirection; label: string }[] = [
   { id: 'backward', label: 'Backward' }
 ]
 
-/** The video the text would track at time t: the topmost visible video clip there. */
-function videoUnder(project: Project, t: number): { clip: MediaClip; asset: MediaAsset } | null {
+/** The video a clip would track at time t: the topmost visible video clip there, other than the
+ *  follower itself. */
+function videoUnder(project: Project, t: number, selfId: string): { clip: MediaClip; asset: MediaAsset } | null {
   for (const track of [...project.tracks].reverse()) {
     if (track.type !== 'video' || track.hidden) continue
     for (const clip of track.clips) {
-      if (clip.kind !== 'media' || clip.disabled || t < clip.start || t >= clip.start + clip.duration) continue
+      if (clip.kind !== 'media' || clip.id === selfId || clip.disabled || t < clip.start || t >= clip.start + clip.duration) continue
       const asset = project.assets.find((a) => a.id === clip.assetId)
       if (asset?.kind === 'video') return { clip, asset }
     }
@@ -47,14 +49,15 @@ function videoDisplaySize(asset: MediaAsset): Promise<{ w: number; h: number }> 
 }
 
 /**
- * Inspector → Tracking on a text clip (CapCut's "Motion tracking"): place the box over the thing
- * to follow on the current frame, pick a direction and whether the text should follow its size
- * and distance, then Start. The text follows the object from then on (shared/tracking.ts).
+ * Inspector → Tracking on a text or image clip (CapCut's "Motion tracking"): place the box over
+ * the thing to follow on the current frame, pick a direction and whether the clip should follow
+ * its size and distance, then Start. The clip follows the object from then on (shared/tracking.ts).
  */
-export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
+export default function TrackingPanel({ clip }: { clip: TextClip | MediaClip }) {
+  const noun = clip.kind === 'text' ? 'text' : 'image'
   const project = useProjectStore((s) => s.project)
   const playhead = useProjectStore((s) => s.playhead)
-  const setTextTracking = useProjectStore((s) => s.setTextTracking)
+  const setClipTracking = useProjectStore((s) => s.setClipTracking)
   const { draft, running, progress, setDraft, setRunning } = useTrackingUi()
   const pushToast = useToastStore((s) => s.push)
   const tracking = clip.tracking
@@ -64,7 +67,7 @@ export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
   // Placing the box: from the start when untracked; after tracking only once Restart is pressed.
   const [placing, setPlacing] = useState(!tracking)
 
-  const under = videoUnder(project, playhead)
+  const under = videoUnder(project, playhead, clip.id)
   const trackedVideo = tracking ? findMediaClip(project, tracking.clipId) : null
 
   // The box shows on the preview while this tab is open and the playhead is over a video.
@@ -75,26 +78,38 @@ export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
       return
     }
     const cur = useTrackingUi.getState().draft
-    if (cur && cur.textClipId === clip.id && cur.videoClipId === underId) return
+    if (cur && cur.clipId === clip.id && cur.videoClipId === underId) return
     const state = useProjectStore.getState()
     const { width: W, height: H } = state.project.canvas
-    // Start on the object being followed (re-tracking), else on the text itself.
+    // Start on the object being followed (re-tracking), else on the clip itself.
     const tr = useProjectStore.getState().project.tracks.flatMap((t) => t.clips).find((c) => c.id === clip.id)
     const video = findMediaClip(state.project, underId)
-    if (tr?.kind === 'text' && tr.tracking && video && tr.tracking.clipId === underId) {
+    if ((tr?.kind === 'text' || tr?.kind === 'media') && tr.tracking && video && tr.tracking.clipId === underId) {
       const local = Math.min(Math.max(state.playhead - video.start, 0), video.duration)
       const box = boxAtSource(tr.tracking.samples, sourceTimeFor(video, local))
       if (box) {
         const { frameW, frameH } = tr.tracking
         const a = frameToCanvas(video, frameW, frameH, W, H, local, box.x, box.y)
         const b = frameToCanvas(video, frameW, frameH, W, H, local, box.x + box.w, box.y + box.h)
-        setDraft({ textClipId: clip.id, videoClipId: underId, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) })
+        setDraft({ clipId: clip.id, videoClipId: underId, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) })
         return
       }
     }
-    const b = textBlockBounds.get(clip.id)
     const size = Math.round(Math.min(W, H) * 0.22)
-    setDraft({ textClipId: clip.id, videoClipId: underId, cx: b ? b.x + b.w / 2 : W / 2, cy: b ? b.y + b.h / 2 : H / 2, w: size, h: size })
+    let cx = W / 2
+    let cy = H / 2
+    if (tr?.kind === 'text') {
+      const b = textBlockBounds.get(clip.id)
+      if (b) {
+        cx = b.x + b.w / 2
+        cy = b.y + b.h / 2
+      }
+    } else if (tr?.kind === 'media') {
+      const tf = interpolateTransform(clipTransform(state.project, tr), Math.min(Math.max(state.playhead - tr.start, 0), tr.duration))
+      cx = tf.x * W
+      cy = tf.y * H
+    }
+    setDraft({ clipId: clip.id, videoClipId: underId, cx, cy, w: size, h: size })
   }, [clip.id, underId, running, placing, setDraft])
   useEffect(() => () => useTrackingUi.getState().setDraft(null), [])
 
@@ -102,7 +117,7 @@ export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
   function setOption(patch: { scale?: boolean; distance?: boolean }) {
     if (patch.scale !== undefined) setScale(patch.scale)
     if (patch.distance !== undefined) setDistance(patch.distance)
-    if (tracking) setTextTracking(clip.id, { ...tracking, ...patch })
+    if (tracking) setClipTracking(clip.id, { ...tracking, ...patch })
   }
 
   async function start() {
@@ -122,7 +137,8 @@ export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
     setRunning(true, 0)
     const off = window.api.onTrackingProgress((r) => useTrackingUi.getState().setRunning(true, r))
     const res = await window.api.trackRegion({
-      path: asset.path,
+      // A stabilized picture sits elsewhere in the frame than the original: track what's shown.
+      path: findLayer(video.sourceOverride, 'stabilized') ? video.sourceOverride!.path : asset.path,
       rangeStart: Math.min(video.trimIn, video.trimOut),
       rangeEnd: Math.max(video.trimIn, video.trimOut),
       refSource,
@@ -136,7 +152,7 @@ export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
       pushMediaError(`Tracking failed: ${res.error ?? 'unknown error'}`)
       return
     }
-    setTextTracking(clip.id, {
+    setClipTracking(clip.id, {
       clipId: video.id,
       frameW: res.frameW ?? size.w,
       frameH: res.frameH ?? size.h,
@@ -151,13 +167,13 @@ export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
     setPlacing(false)
     setDraft(null)
     const lost = res.lostForward ?? res.lostBackward
-    pushToast('info', lost != null ? 'Tracking done. The object was lost partway, so the text holds its last position there.' : 'Tracking done.')
+    pushToast('info', lost != null ? `Tracking done. The object was lost partway, so the ${noun} holds its last position there.` : 'Tracking done.')
   }
 
   return (
     <div className="tracking-panel">
       <h3>Motion tracking</h3>
-      <p className="captions-intro">The text follows something moving in the video: move the box on the preview over it, then press Start.</p>
+      <p className="captions-intro">The {noun} follows something moving in the video: move the box on the preview over it, then press Start.</p>
 
       {!under && !tracking && <div className="empty-hint">Move the playhead over a video to track it.</div>}
 
@@ -173,15 +189,19 @@ export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
       </div>
       <div className="field-row prop-row">
         <label title="Follow tracking object">Scale</label>
-        <button className={`toggle-switch ${scale ? 'on' : ''}`} role="switch" aria-checked={scale} title="Follow the object's size" onClick={() => setOption({ scale: !scale })}>
-          <span className="toggle-knob" />
-        </button>
+        <div>
+          <button className={`toggle-switch ${scale ? 'on' : ''}`} role="switch" aria-checked={scale} title="Follow the object's size" onClick={() => setOption({ scale: !scale })}>
+            <span className="toggle-knob" />
+          </button>
+        </div>
       </div>
       <div className="field-row prop-row">
         <label title="Follow tracking object">Distance</label>
-        <button className={`toggle-switch ${distance ? 'on' : ''}`} role="switch" aria-checked={distance} title="Keep the text's distance from the object in proportion to its size" onClick={() => setOption({ distance: !distance })}>
-          <span className="toggle-knob" />
-        </button>
+        <div>
+          <button className={`toggle-switch ${distance ? 'on' : ''}`} role="switch" aria-checked={distance} title={`Keep the ${noun}'s distance from the object in proportion to its size`} onClick={() => setOption({ distance: !distance })}>
+            <span className="toggle-knob" />
+          </button>
+        </div>
       </div>
 
       {running ? (
@@ -206,7 +226,7 @@ export default function TextTrackingPanel({ clip }: { clip: TextClip }) {
         <div className="captions-notes">
           <div>
             Following an object in {trackedVideo ? `"${project.assets.find((a) => a.id === trackedVideo.assetId)?.name ?? 'the video'}"` : 'a clip that was removed'}.{' '}
-            <button className="link-button" onClick={() => setTextTracking(clip.id, undefined)}>
+            <button className="link-button" onClick={() => setClipTracking(clip.id, undefined)}>
               Remove tracking
             </button>
           </div>

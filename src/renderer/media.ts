@@ -1,5 +1,6 @@
 import type { MediaAsset } from '@shared/types'
 import { ALL_SUPPORTED_EXTENSIONS, SUPPORTED_EXTENSIONS, fileExtension } from '@shared/types'
+import { isSubtitleFile } from '@shared/subtitles'
 import { useLayoutStore } from './state/layoutStore'
 import { useProjectStore } from './state/projectStore'
 
@@ -167,9 +168,11 @@ function notifyImportError(message: string) {
   importErrorHandler(message)
 }
 
-/** Absolute paths of OS files in a drop event (empty if none, e.g. an in-app drag). */
+/** Absolute paths of OS files in a drop event (empty if none, e.g. an in-app drag). Caption files
+ *  are left out: they aren't media (see subtitleIO.ts). */
 export function droppedFilePaths(dataTransfer: DataTransfer): string[] {
   return Array.from(dataTransfer.files)
+    .filter((file) => !isSubtitleFile(file.name))
     .map((file) => window.api.getPathForFile(file))
     .filter((p) => p.length > 0)
 }

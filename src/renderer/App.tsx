@@ -8,7 +8,12 @@ import Home from './components/Home'
 import ResizeHandle from './components/ResizeHandle'
 import Toasts from './components/Toasts'
 import CropDialog from './components/CropDialog'
+import KeyframeMenu from './components/KeyframeMenu'
+import ExportDialog, { useExportDialog } from './components/ExportDialog'
 import { createCompoundClip } from './clipActions'
+import { deleteSelectedKeyframe, toggleSelectedKeyframe } from './state/keyframeStore'
+import { toggleMarkerAtPlayhead } from './markerActions'
+import { voiceoverKeyDown } from './state/voiceoverStore'
 import { selectionOf, useProjectStore } from './state/projectStore'
 import { projectDuration } from '@shared/types'
 
@@ -59,6 +64,8 @@ export default function App() {
       return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes((el as HTMLInputElement).type)
     }
     function onKeyDown(e: KeyboardEvent) {
+      if (voiceoverKeyDown(e)) return
+      if (useExportDialog.getState().open) return // the dialog is in front: no editing shortcuts
       const target = e.target as HTMLElement | null
       // Space always plays / pauses the preview, whatever has focus (a clip, a button, the
       // timeline's scroll area), except while typing. Handled in the capture phase so a focused
@@ -117,7 +124,8 @@ export default function App() {
       } else if (e.key === 'Backspace' || e.key === 'Delete') {
         // In the media pool, Delete removes the selected media (MediaBin handles it).
         if (target?.closest('.media-bin')) return
-        store().deleteSelection()
+        // A keyframe picked on the timeline goes first; the clip stays.
+        if (!deleteSelectedKeyframe()) store().deleteSelection()
       } else if (mod && e.altKey && e.code === 'KeyC') {
         // ⌥⌘C / ⌥⌘V = copy / paste attributes (before plain ⌘C/⌘V).
         e.preventDefault()
@@ -152,6 +160,12 @@ export default function App() {
         if (ids.length === 0) return
         const all = ids.every((id) => s.project.tracks.some((t) => t.clips.some((c) => c.id === id && c.disabled)))
         s.setSelectionDisabled(!all)
+      } else if (!mod && !e.altKey && !e.shiftKey && e.code === 'KeyK') {
+        // K adds a keyframe at the playhead, or removes the one there.
+        if (!e.repeat) toggleSelectedKeyframe()
+      } else if (!mod && !e.altKey && !e.shiftKey && e.code === 'KeyM') {
+        // M adds a marker at the playhead, or removes the one there.
+        if (!e.repeat) toggleMarkerAtPlayhead()
       } else if (!mod && !e.altKey && !e.shiftKey && (e.code === 'KeyQ' || e.code === 'KeyW')) {
         // Q / W = trim the selected clip's start / end to the playhead.
         if (selectedClipId) store().trimClipToPlayhead(selectedClipId, e.code === 'KeyQ' ? 'start' : 'end')
@@ -188,6 +202,8 @@ export default function App() {
       <ResizeHandle orientation="horizontal" value={timelineHeight} onChange={setTimelineHeight} invert />
       <Timeline />
       <CropDialog />
+      <ExportDialog />
+      <KeyframeMenu />
       <Toasts />
     </div>
   )

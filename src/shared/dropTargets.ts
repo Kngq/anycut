@@ -1,3 +1,7 @@
+import { placeEffectLayer, type EffectLayerPlace } from './effectLayers'
+import { isPlateTransition, PLATES } from './plateTransitions'
+import { POPSHOTS_SECONDS } from './popshots'
+import { SHUTTER_DEFAULT_SECONDS } from './shutter'
 import { effectCatalogEntry, TRANSITION_CATALOG, type ClipEffectType, type Project, type TransitionType } from './types'
 
 /**
@@ -6,9 +10,8 @@ import { effectCatalogEntry, TRANSITION_CATALOG, type ClipEffectType, type Proje
  * pointer position, so the hover preview and the drop always agree (CapCut does this in its
  * canvas view-model's dragEnter/dragPositionChanged/dragDrop). Pure and unit-tested.
  *
- * Not modeled yet: CapCut also lets an effect dropped in EMPTY track space become its own effect
- * segment that applies to everything below it. anycut has no effect tracks, so that's a rejection
- * with an explanation for now.
+ * An effect dropped on a clip belongs to that clip. Dropped on free space above the clips it becomes
+ * an effect layer covering everything beneath it (shared/effectLayers.ts).
  */
 
 export type DragPayload = { kind: 'effect'; type: ClipEffectType } | { kind: 'transition'; type: TransitionType }
@@ -16,12 +19,20 @@ export type DragPayload = { kind: 'effect'; type: ClipEffectType } | { kind: 'tr
 export type DropResolution =
   /** Effect lands on this clip (appended to its effect stack). */
   | { kind: 'attach'; clipId: string }
+  /** Effect becomes a layer of its own over everything beneath it. */
+  | ({ kind: 'layer' } & EffectLayerPlace)
   /** Transition lands on the cut between left and right; stored on the right clip (transitionIn). */
   | { kind: 'transition'; leftClipId: string; rightClipId: string; cutTime: number; duration: number }
   | { kind: 'reject'; reason: string }
 
 /** CapCut's default transition length. */
 export const DEFAULT_TRANSITION_SECONDS = 0.5
+/** Length a newly added transition gets. */
+export function defaultTransitionSeconds(type: TransitionType): number {
+  if (isPlateTransition(type)) return PLATES[type].seconds
+  if (type === 'popshots') return POPSHOTS_SECONDS
+  return type === 'shutter' ? SHUTTER_DEFAULT_SECONDS : DEFAULT_TRANSITION_SECONDS
+}
 /** How close (screen px) the pointer must be to a cut for a transition to snap to it. CapCut's
  *  radius lives in its C++ and is unknown; 12 px is a comfortable target. */
 export const CUT_SNAP_PX = 12
@@ -31,19 +42,25 @@ export const MIN_TRANSITION_SECONDS = 0.1
 export function resolveDrop(
   project: Project,
   payload: DragPayload,
-  at: { trackId: string; time: number; pxPerSecond: number }
+  /** `trackId` null = the empty space above all tracks. */
+  at: { trackId: string | null; time: number; pxPerSecond: number; playhead?: number; snap?: boolean }
 ): DropResolution {
   const track = project.tracks.find((t) => t.id === at.trackId)
-  if (!track) return { kind: 'reject', reason: 'Drop onto a timeline track.' }
 
   if (payload.kind === 'effect') {
     if (!effectCatalogEntry(payload.type)) return { kind: 'reject', reason: 'Unknown effect.' }
-    if (track.type !== 'video') return { kind: 'reject', reason: 'Effects go on video or image clips, not audio or text.' }
-    const clip = track.clips.find((c) => at.time >= c.start && at.time < c.start + c.duration)
-    if (!clip) return { kind: 'reject', reason: 'Drag this effect onto the clip you want to apply it to.' }
-    if (clip.kind !== 'media') return { kind: 'reject', reason: 'Effects go on video or image clips.' }
-    return { kind: 'attach', clipId: clip.id }
+    if (track?.type === 'audio') return { kind: 'reject', reason: 'Drop the effect on a clip, or above your clips to cover them all.' }
+    if (track?.type === 'video' || track?.type === 'effect') {
+      const clip = track.clips.find((c) => at.time >= c.start && at.time < c.start + c.duration)
+      if (clip && track.locked) return { kind: 'reject', reason: 'This track is locked.' }
+      if (clip) return { kind: 'attach', clipId: clip.id }
+    }
+    const place = placeEffectLayer(project, { trackId: at.trackId, time: at.time, pxPerSecond: at.pxPerSecond, playhead: at.playhead ?? 0, snap: at.snap ?? false })
+    return place ? { kind: 'layer', ...place } : { kind: 'reject', reason: 'There is no video here for the effect to cover.' }
   }
+
+  if (!track) return { kind: 'reject', reason: 'Drop onto a timeline track.' }
+  if (track.locked) return { kind: 'reject', reason: 'This track is locked.' }
 
   // Transition
   if (!TRANSITION_CATALOG.some((t) => t.type === payload.type)) return { kind: 'reject', reason: 'Unknown transition.' }
@@ -60,6 +77,7 @@ export function resolveDrop(
   let best: { i: number; cutTime: number; dist: number } | null = null
   for (let i = 1; i < clips.length; i++) {
     const prevEnd = clips[i - 1].start + clips[i - 1].duration
+    if (clips[i].start > prevEnd + 1e-3) continue // a gap (main track magnet off) isn't a cut
     const cutTime = (clips[i].start + prevEnd) / 2
     const dist = Math.abs(at.time - cutTime)
     if (dist <= radius && (!best || dist < best.dist)) best = { i, cutTime, dist }
@@ -72,7 +90,7 @@ export function resolveDrop(
   if (fits < MIN_TRANSITION_SECONDS) return { kind: 'reject', reason: 'Clips are too short for a transition.' }
   // Replacing a transition keeps its length; a new one gets the default, clamped to what fits.
   const existing = right.transitionIn?.duration ?? 0
-  const duration = Math.min(existing > 0 ? existing : DEFAULT_TRANSITION_SECONDS, fits)
+  const duration = Math.min(existing > 0 ? existing : defaultTransitionSeconds(payload.type), fits)
   return { kind: 'transition', leftClipId: left.id, rightClipId: right.id, cutTime: best.cutTime, duration }
 }
 

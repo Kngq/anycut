@@ -3,10 +3,12 @@ import { v4 as uuid } from 'uuid'
 import { captionStyleOf, defaultCaptionStyle, type CaptionLine } from '@shared/captions'
 import { captionTemplate, templateStyle } from '@shared/captionTemplates'
 import * as ops from '@shared/clipOps'
+import { mergeClipKeyframes, retimeClipKeyframes, shiftClipKeyframes, transformAt } from '@shared/keyframes'
 import { normalizeCurvePoints, sampleSpeedCurve } from '@shared/speedCurve'
 import type { ClipAttributes, ClipClipboard } from '@shared/clipOps'
 import {
   createEffect,
+  effectCatalogEntry,
   isFullCrop,
   createEmptyProject,
   defaultTransform,
@@ -19,9 +21,13 @@ import {
   type ClipCrop,
   type ClipTransform,
   type ColorSpaceId,
+  type ExportSettings,
   type MediaAsset,
   type MediaClip,
   type Project,
+  type SplitLayout,
+  type SplitPane,
+  type SourceOverride,
   type SpeedKeyframe,
   type SpeedCurvePoint,
   type TextClip,
@@ -30,6 +36,17 @@ import {
   type Transition,
   type TransitionType
 } from '@shared/types'
+import { isAdjustEmpty } from '@shared/adjust'
+import { dropCleanupFiles } from '@shared/audioCleanup'
+import type { EffectLayerPlace } from '@shared/effectLayers'
+import { addPersonInFront } from '@shared/personInFront'
+import { canSplitScreen, createSplit, editSplit, removeSplit, settleSplits } from '@shared/splitScreen'
+import { linkedClipIds, moveLinkedClips } from '@shared/linkage'
+import { closeUpAfter, endLimit, isMagneticTrack, isMainVideoTrack, layoutFreeMainTrack, touchesPrevious } from '@shared/mainTrack'
+import { useLayoutStore } from './layoutStore'
+import { useToastStore } from './toastStore'
+
+export { isMagneticTrack, isMainVideoTrack }
 
 interface ProjectState {
   project: Project
@@ -93,6 +110,13 @@ interface ProjectState {
   /** Copies one caption's look (font, size, colour, bold, outline, height) to every caption. */
   applyCaptionStyleToAll: (fromClipId: string) => void
   addTrack: (type: TrackType) => void
+  /** Track header buttons: lock, hide (video/text) and mute (video/audio). One undo step each. */
+  setTrackState: (trackId: string, patch: Partial<Pick<Track, 'locked' | 'hidden' | 'muted'>>) => void
+  /** "Main track magnet". Switching it on closes the main track's gaps. */
+  setMainMagnet: (on: boolean) => void
+  /** Brackets a live edge drag, so linked clips are placed from where they were when it began. */
+  beginLinkedDrag: () => void
+  endLinkedDrag: () => void
 
   /** Free positioning: only valid for audio/text tracks. */
   moveFreeClip: (clipId: string, newStart: number, newTrackId?: string) => void
@@ -136,22 +160,33 @@ interface ProjectState {
   setTransitionType: (clipId: string, type: TransitionType) => void
   /** Appends a default-param effect of `type` to a clip's effect stack. */
   addClipEffect: (clipId: string, type: ClipEffectType) => void
+  /** Lays an effect over everything beneath it, on its own row (shared/effectLayers.ts). */
+  addEffectLayer: (type: ClipEffectType, place: EffectLayerPlace) => void
   /** Removes one effect instance by its id. */
   removeClipEffect: (clipId: string, effectId: string) => void
   /** Patches one numeric param of one effect instance. */
   updateClipEffectParam: (clipId: string, effectId: string, key: string, value: number) => void
+  /** Lays `cutout`, the person cut out of clip `sourceId`, over the effect on `clipId`
+   *  (shared/personInFront.ts). `without`: the effect they are spared. */
+  addPersonInFront: (clipId: string, sourceId: string, cutout: SourceOverride, without: ClipEffectType) => void
   updateTextClip: (clipId: string, patch: Record<string, unknown>) => void
-  updateMediaClipProps: (clipId: string, patch: Partial<Pick<MediaClip, 'volume' | 'muted' | 'changeAudioPitch' | 'fadeIn' | 'fadeOut' | 'audioFadeIn' | 'audioFadeOut'>>) => void
+  updateMediaClipProps: (clipId: string, patch: Partial<Pick<MediaClip, 'volume' | 'volumeKeyframes' | 'muted' | 'muffle' | 'changeAudioPitch' | 'fadeIn' | 'fadeOut' | 'audioFadeIn' | 'audioFadeOut'>>) => void
   /** Animation tab: replaces the clip's In/Out/Combo presets. `record` = add an undo step
    *  (off while a duration slider is being dragged). */
   setClipAnimations: (clipId: string, animations: MediaClip['animations'], record?: boolean) => void
-  /** Text Tracking tab: sets or clears (undefined) a text clip's motion tracking. Undoable. */
-  setTextTracking: (clipId: string, tracking: TextClip['tracking']) => void
+  /** Tracking tab: sets or clears (undefined) a text or image clip's motion tracking. Undoable. */
+  setClipTracking: (clipId: string, tracking: TextClip['tracking']) => void
   /** Text Animation tab: replaces a text clip's In/Out/Loop presets. `record` as above. */
   setTextAnimations: (clipId: string, animations: TextClip['textAnimations'], record?: boolean) => void
   /** Filters: sets or clears (undefined) the clip's filter. `record` = add an undo step (off
    *  while the intensity slider is dragged). */
   setClipFilter: (clipId: string, filter: MediaClip['filter'], record?: boolean) => void
+  /** Adjust: replaces the clip's Adjust settings (undefined / all-default clears them). `record`
+   *  = add an undo step (sliders record once on press, then drag with record off). */
+  setClipAdjust: (clipId: string, adjust: MediaClip['adjust'], record?: boolean) => void
+  /** Green screen, mask and blend mode: sets the given fields (undefined clears one). `record` =
+   *  add an undo step (off while dragging; recordUndoPoint closes the drag). */
+  setClipLook: (clipId: string, patch: Partial<Pick<MediaClip, 'chromaKey' | 'mask' | 'blendMode'>>, record?: boolean) => void
   /** Points one clip at a baked stand-in (e.g. background removed), or clears it (undefined).
    *  The bin asset is untouched. Undoable. */
   setClipSourceOverride: (clipId: string, override: MediaClip['sourceOverride']) => void
@@ -161,7 +196,7 @@ interface ProjectState {
   toggleClipSelection: (clipId: string) => void
   /** Replaces the selection (timeline marquee). Groups expand; the last id becomes primary. */
   setSelection: (clipIds: string[]) => void
-  /** Moves a clip onto a brand-new video track (above the others) at `start`: what dropping a
+  /** Moves a clip (or effect layer) onto a brand-new track of its kind (above the others) at `start`: what dropping a
    *  video on top of another video does. */
   moveClipToNewTrack: (clipId: string, start: number) => void
   /** Adds `asset` on a brand-new video track at `start`. */
@@ -180,8 +215,18 @@ interface ProjectState {
   /** CapCut's Trim start / Trim end: cut the clip's head or tail off at the playhead. */
   trimClipToPlayhead: (clipId: string, edge: 'start' | 'end') => void
   setClipCrop: (clipId: string, crop: ClipCrop | undefined) => void
+  /** Puts the two selected clips on a split screen (shared/splitScreen.ts). */
+  splitScreen: () => void
+  /** Moves a split screen's divider, changes its layout, swaps its sides or takes it apart.
+   *  `live` = mid-drag: no undo step (recordUndoPoint closes the drag). */
+  editSplitScreen: (splitId: string, patch: { ratio?: number; layout?: SplitLayout; swap?: boolean } | { remove: true }, opts?: { live?: boolean }) => void
+  /** Pans or zooms the picture inside its pane. Live, like setClipTransform. */
+  setPaneView: (clipId: string, view: Partial<Pick<SplitPane, 'fx' | 'fy' | 'zoom'>>) => void
   /** Swaps `clipIds` for one clip of the already-rendered compound `asset` (added to the bin). */
   applyCompound: (clipIds: string[], asset: MediaAsset) => void
+  /** Text compound clip: swaps a text clip for an image clip of its rendered PNG `asset` (added
+   *  to the bin), on the topmost overlay track if it's free there, else a new one on top. */
+  replaceTextWithImage: (textClipId: string, asset: MediaAsset, fields: Pick<MediaClip, 'transform'> & Partial<Pick<MediaClip, 'tracking'>>) => void
   setColorSpace: (id: ColorSpaceId) => void
   /** Selects the clip and asks the Inspector to reveal one of its effects. */
   focusEffect: (clipId: string, effectId: string) => void
@@ -189,6 +234,9 @@ interface ProjectState {
   setPreviewAsset: (assetId: string | null) => void
   /** Changes the output canvas resolution (aspect ratio). Keeps fps. */
   setCanvasSize: (width: number, height: number) => void
+  /** Remembers the export dialog's choices with the project. Not an edit: no undo step, and undo
+   *  doesn't bring old choices back. */
+  setExportSettings: (settings: ExportSettings) => void
   setPlayhead: (t: number) => void
   setIsPlaying: (v: boolean) => void
   setZoom: (pxPerSecond: number) => void
@@ -219,15 +267,14 @@ export function canMergeWithNext(project: Project, clipId: string): boolean {
 }
 
 /** Whether `clipId` can carry a transitionIn: it must be a media/text clip on the FIRST video
- *  track and not the first clip in that track (a transition blends it with the clip before it).
- *  Mirrors the guard in setTransition, and the Inspector's inline `canHaveTransition`. Exported
- *  so the Transitions tab can decide whether applying a transition will take effect. */
+ *  track, right after another clip with no gap (a transition blends it with the clip before it).
+ *  Exported so the Inspector and the Transitions tab can decide whether applying a transition will take effect. */
 export function canHaveTransition(project: Project, clipId: string | null): boolean {
   if (!clipId) return false
   const found = findClip(project, clipId)
   if (!found || found.track.type !== 'video') return false
   const firstVideoTrack = project.tracks.find((t) => t.type === 'video')
-  return found.track.id === firstVideoTrack?.id && found.index > 0
+  return found.track.id === firstVideoTrack?.id && touchesPrevious(found.track, clipId)
 }
 
 /** Whether a freeze frame can be inserted at `playhead` into `clipId`: it must be a plain
@@ -258,33 +305,47 @@ function touch(project: Project): Project {
 
 /** A clip's length on the timeline: speed/curve/frozen-aware for media clips, the plain
  *  field for text clips (which have no speed concept). */
+/** A new effect, with a random rhythm of its own where it has one. */
+function newEffect(type: ClipEffectType): ClipEffect {
+  const effect = createEffect(type, uuid())
+  for (const p of effectCatalogEntry(type)?.params ?? []) if (p.shuffle) effect.params[p.key] = Math.floor(p.min + Math.random() * (p.max - p.min + 1))
+  return effect
+}
+
 function clipTimelineDuration(c: Clip): number {
   return c.kind === 'media' ? effectiveDuration(c) : c.duration
 }
 
-/** The main video track (the first one) is the magnetic roll; every other video track is a
- *  free-floating overlay track. */
-export function isMainVideoTrack(project: Project, trackId: string): boolean {
-  return project.tracks.find((t) => t.type === 'video')?.id === trackId
-}
-
 /**
  * Only the MAIN video track is a contiguous roll: array order === playback order, and `start` is a
- * derived value, not something a drag can set freely. Overlay video tracks float like audio/text:
+ * derived value, not something a drag can set freely. Overlay video and effect tracks float like audio/text:
  * each clip keeps its own `start` (export composites them at that time), clips are kept sorted by
  * start, and they carry no transitions (export doesn't model transitions off the main track). A transitionIn pulls a clip's start
  * back by its (clamped) duration, exactly mirroring the xfade offset math in ffmpegGraph.ts
  * so the canvas preview and the exported file always agree. `duration` is also re-derived
  * here for media clips (speed/curve/frozen can change it) and cached onto the clip so other
  * code (Timeline width, projectDuration) can keep reading `clip.duration` directly.
+ * With the main track magnet off, its clips keep their own starts too (see shared/mainTrack.ts).
  */
 function repackVideoTrack(project: Project, track: Track): Track {
-  if (track.type !== 'video') return track
+  if (track.type !== 'video' && track.type !== 'effect') return track
   if (!isMainVideoTrack(project, track.id)) {
     const floating = track.clips
       .map((c) => ({ ...c, start: Math.max(0, c.start), duration: clipTimelineDuration(c), transitionIn: undefined }) as Clip)
       .sort((a, b) => a.start - b.start)
+    // Overlay clips never overlap (they collide, as in CapCut). Moves, trims and drops already
+    // avoid it; anything else that grows a clip (speed, duration, paste) pushes the later clips
+    // right instead of sliding under them.
+    let end = 0
+    for (let i = 0; i < floating.length; i++) {
+      if (floating[i].start < end - 1e-6) floating[i] = { ...floating[i], start: end } as Clip
+      end = floating[i].start + floating[i].duration
+    }
     return { ...track, clips: floating }
+  }
+  if (project.mainMagnetOff) {
+    const before = project.tracks.find((t) => t.id === track.id)
+    return { ...track, clips: layoutFreeMainTrack(before, track.clips.map((c) => ({ ...c, duration: clipTimelineDuration(c) }) as Clip)) }
   }
   const clips = track.clips
   let cursor = 0
@@ -318,6 +379,8 @@ function splitMediaClipHalves(clip: MediaClip, firstDuration: number): { first: 
   const splitSource = sourceTimeFor(clip, firstDuration)
   const hasCurve = (clip.speedKeyframes?.length ?? 0) >= 2
   const speed = hasCurve ? 1 : clip.speed
+  // Each half's keyframes stay on the frames they were set on (shared/keyframes.ts).
+  const halves = (first: MediaClip, second: MediaClip) => ({ first: retimeClipKeyframes(clip, first), second: retimeClipKeyframes(clip, second) })
   const secondBase = {
     ...clip,
     fadeIn: undefined,
@@ -331,16 +394,19 @@ function splitMediaClipHalves(clip: MediaClip, firstDuration: number): { first: 
     transitionIn: undefined
   }
   if (clip.reversed) {
-    return {
-      first: { ...clip, fadeOut: undefined, duration: firstDuration, trimIn: splitSource, trimOut: clip.trimOut, speed, speedKeyframes: undefined, speedCurvePoints: undefined, speedCurvePreset: undefined },
-      second: { ...secondBase, trimIn: clip.trimIn, trimOut: splitSource }
-    }
+    return halves(
+      { ...clip, fadeOut: undefined, duration: firstDuration, trimIn: splitSource, trimOut: clip.trimOut, speed, speedKeyframes: undefined, speedCurvePoints: undefined, speedCurvePreset: undefined },
+      { ...secondBase, trimIn: clip.trimIn, trimOut: splitSource }
+    )
   }
-  return {
-    first: { ...clip, fadeOut: undefined, duration: firstDuration, trimOut: splitSource, speed, speedKeyframes: undefined, speedCurvePoints: undefined, speedCurvePreset: undefined },
-    second: { ...secondBase, trimIn: splitSource, trimOut: clip.trimOut }
-  }
+  return halves(
+    { ...clip, fadeOut: undefined, duration: firstDuration, trimOut: splitSource, speed, speedKeyframes: undefined, speedCurvePoints: undefined, speedCurvePreset: undefined },
+    { ...secondBase, trimIn: splitSource, trimOut: clip.trimOut }
+  )
 }
+
+/** Furthest the timeline zooms out: a 6-hour project still fits on screen. */
+export const MIN_PX_PER_SECOND = 0.05
 
 /** Max number of undo snapshots kept, to bound memory for long sessions. */
 const HISTORY_LIMIT = 100
@@ -357,7 +423,63 @@ function recordPast(s: { project: Project; past: Project[] }): { past: Project[]
  *  the project past it snaps the timeline to minimum zoom (and thus the minute-scale ruler). */
 const LONG_TIMELINE_SECONDS = 60
 
-export const useProjectStore = create<ProjectState>((set, get) => ({
+/** While an edge is being dragged: the project as it was when the drag began (see beginLinkedDrag). */
+let linkedDragBase: Project | null = null
+
+const LOCKED_MESSAGE = 'This track is locked. Click its lock on the left of the timeline to change it.'
+
+/** Whether an edit changed any clip on a track that was locked before it. */
+function touchesLockedTrack(before: Project, after: Project): boolean {
+  return before.tracks.some((t) => {
+    if (!t.locked) return false
+    const clips = after.tracks.find((x) => x.id === t.id)?.clips
+    if (!clips || clips.length !== t.clips.length) return true
+    return t.clips.some((c, i) => c !== clips[i] && JSON.stringify(c) !== JSON.stringify(clips[i]))
+  })
+}
+
+/** The timeline-wide rules every edit goes through: clips linked to a main-track clip follow it,
+ *  and an edit that would change a locked track is refused as a whole. */
+function applyTimelineRules(s: ProjectState, patch: Partial<ProjectState>): Partial<ProjectState> {
+  if (!patch.project || patch.project === s.project) return patch
+  let project = patch.project
+  if (useLayoutStore.getState().linkage) {
+    const base = linkedDragBase?.id === s.project.id ? linkedDragBase : s.project
+    const next = project
+    project = moveLinkedClips(base, s.project, next, (t) => repackVideoTrack(next, t))
+  }
+  // An effect track goes away with its last layer.
+  const hadLayers = (t: Track) => s.project.tracks.some((x) => x.id === t.id && x.clips.length > 0)
+  if (project.tracks.some((t) => t.type === 'effect' && t.clips.length === 0 && hadLayers(t))) {
+    project = { ...project, tracks: project.tracks.filter((t) => t.type !== 'effect' || t.clips.length > 0 || !hadLayers(t)) }
+  }
+  project = settleSplits(project)
+  if (touchesLockedTrack(s.project, project)) {
+    const toasts = useToastStore.getState()
+    // Live edits (drags, sliders) land here on every move; one message is enough.
+    if (!toasts.toasts.some((t) => t.message === LOCKED_MESSAGE)) toasts.push('info', LOCKED_MESSAGE, 4000)
+    return {}
+  }
+  return { ...patch, project }
+}
+
+/** `ids` without the clips that sit on locked tracks. */
+function withoutLocked(project: Project, ids: string[]): string[] {
+  return ids.filter((id) => !findClip(project, id)?.track.locked)
+}
+
+/** What a delete or cut of `ids` really covers: with Linkage on, their linked clips too. */
+function withLinked(project: Project, ids: string[]): string[] {
+  return useLayoutStore.getState().linkage ? [...new Set([...ids, ...linkedClipIds(project, ids)])] : ids
+}
+
+export const useProjectStore = create<ProjectState>((rawSet, get) => {
+  // Opening a project, undo/redo and finished background bakes use rawSet: they restore or
+  // complete earlier work, so the timeline rules don't apply to them.
+  const set = (partial: Partial<ProjectState> | ((s: ProjectState) => Partial<ProjectState>)) =>
+    rawSet((s) => applyTimelineRules(s, typeof partial === 'function' ? partial(s) : partial))
+
+  return {
   project: createEmptyProject('Untitled'),
   filePath: null,
   dirty: false,
@@ -374,12 +496,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   past: [],
   future: [],
 
-  setProject: (project, filePath = null) => set({ project, filePath, dirty: false, selectedClipId: null, previewAssetId: null, missingAssetIds: [], playhead: 0, past: [], future: [] }),
+  setProject: (project, filePath = null) => rawSet({ project, filePath, dirty: false, selectedClipId: null, previewAssetId: null, missingAssetIds: [], playhead: 0, past: [], future: [] }),
 
-  newProject: () => set({ project: createEmptyProject('Untitled'), filePath: null, dirty: false, selectedClipId: null, previewAssetId: null, missingAssetIds: [], playhead: 0, past: [], future: [] }),
+  newProject: () => rawSet({ project: createEmptyProject('Untitled'), filePath: null, dirty: false, selectedClipId: null, previewAssetId: null, missingAssetIds: [], playhead: 0, past: [], future: [] }),
 
   undo: () =>
-    set((s) => {
+    rawSet((s) => {
       if (s.past.length === 0) return {}
       const previous = s.past[s.past.length - 1]
       return {
@@ -393,7 +515,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }),
 
   redo: () =>
-    set((s) => {
+    rawSet((s) => {
       if (s.future.length === 0) return {}
       const next = s.future[0]
       return {
@@ -454,23 +576,35 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       })
       if (relinkedIds.length === 0) return {}
       return {
-        project: touch({ ...s.project, assets }),
+        project: touch(dropCleanupFiles({ ...s.project, assets }, relinkedIds)),
         missingAssetIds: s.missingAssetIds.filter((id) => !relinkedIds.includes(id)),
         dirty: true,
         ...recordPast(s)
       }
     }),
 
-  addMediaClipToTrack: (trackId, asset, start, options) =>
+  addMediaClipToTrack: (trackId, asset, start, options) => {
+    // On an overlay video track, a clip that would land on top of another goes on a new overlay
+    // track instead (CapCut), whichever way it was added (bin, Finder drop, several files).
+    const s0 = get()
+    const t0 = s0.project.tracks.find((t) => t.id === trackId)
+    if (t0?.type === 'video' && !isMagneticTrack(s0.project, trackId) && (options?.insertAtStart || !isMainVideoTrack(s0.project, trackId))) {
+      const from = Math.max(0, start)
+      const to = from + (asset.kind === 'image' ? 5 : asset.duration)
+      if (t0.clips.some((c) => c.start < to - 1e-6 && c.start + c.duration > from + 1e-6)) return get().addMediaClipToNewTrack(asset, from)
+    }
     set((s) => {
       const track = s.project.tracks.find((t) => t.id === trackId)
       if (!track) return {}
       const duration = asset.kind === 'image' ? 5 : asset.duration
+      // Without a drop point, a clip added to the main track goes at its end, magnet or not.
+      const append = isMainVideoTrack(s.project, trackId) && !options?.insertAtStart
+      const trackEnd = track.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0)
       const clip: MediaClip = {
         id: uuid(),
         kind: 'media',
         trackId,
-        start: isMainVideoTrack(s.project, trackId) ? 0 : Math.max(0, start),
+        start: isMagneticTrack(s.project, trackId) ? 0 : append ? trackEnd : Math.max(0, start),
         duration,
         trimIn: 0,
         trimOut: asset.kind === 'image' ? duration : asset.duration,
@@ -484,7 +618,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       }
       const project = updateTrack(s.project, trackId, (t) => {
         let clips = [...t.clips, clip]
-        if (isMainVideoTrack(s.project, t.id) && options?.insertAtStart) {
+        if (isMagneticTrack(s.project, t.id) && options?.insertAtStart) {
           // Insert before the first clip whose midpoint is after the drop point, like a drag-reorder.
           const index = t.clips.findIndex((c) => start < c.start + c.duration / 2)
           if (index !== -1) clips = [...t.clips.slice(0, index), clip, ...t.clips.slice(index)]
@@ -493,7 +627,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       })
       // The timeline zoom is the user's alone (only Cmd/Ctrl+scroll or the zoom slider change it).
       return { project, dirty: true, selectedClipId: clip.id, ...recordPast(s) }
-    }),
+    })
+  },
 
   addTextClipToTrack: (trackId, start) =>
     set((s) => {
@@ -627,24 +762,50 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return { project: touch({ ...s.project, tracks: [...s.project.tracks, track] }), dirty: true, ...recordPast(s) }
     }),
 
+  setTrackState: (trackId, patch) =>
+    set((s) => {
+      const track = s.project.tracks.find((t) => t.id === trackId)
+      if (!track) return {}
+      const project = updateTrack(s.project, trackId, (t) => ({ ...t, ...patch }))
+      const ids = withoutLocked(project, selectionOf(s))
+      const selectedClipId = s.selectedClipId && ids.includes(s.selectedClipId) ? s.selectedClipId : ids[0] ?? null
+      return { project, dirty: true, selectedClipId, selectedClipIds: ids, ...recordPast(s) }
+    }),
+
+  setMainMagnet: (on) =>
+    set((s) => {
+      if (on === !s.project.mainMagnetOff) return {}
+      const flagged: Project = { ...s.project, mainMagnetOff: on ? undefined : true }
+      const tracks = on ? flagged.tracks.map((t) => (isMainVideoTrack(flagged, t.id) ? repackVideoTrack(flagged, t) : t)) : flagged.tracks
+      return { project: touch({ ...flagged, tracks }), dirty: true, ...recordPast(s) }
+    }),
+
+  beginLinkedDrag: () => {
+    linkedDragBase = get().project
+  },
+  endLinkedDrag: () => {
+    linkedDragBase = null
+  },
+
   moveFreeClip: (clipId, newStart, newTrackId) =>
     set((s) => {
       const found = findClip(s.project, clipId)
       if (!found) return {}
       const targetTrackId = newTrackId ?? found.track.id
       const targetTrack = s.project.tracks.find((t) => t.id === targetTrackId)
-      // The main video roll is positioned by order, not time: moves onto it go through
+      // The magnetic main roll is positioned by order, not time: moves onto it go through
       // reorderVideoClip. Clips keep to their kind of track.
-      if (!targetTrack || isMainVideoTrack(s.project, targetTrackId) || targetTrack.type !== found.track.type) return {}
+      if (!targetTrack || isMagneticTrack(s.project, targetTrackId) || targetTrack.type !== found.track.type) return {}
       const clampedStart = Math.max(0, newStart)
       const tracks = s.project.tracks.map((t) => {
         if (t.id === found.track.id && t.id !== targetTrackId) {
           return repackVideoTrack(s.project, { ...t, clips: t.clips.filter((c) => c.id !== clipId) })
         }
         if (t.id === targetTrackId) {
-          const withoutClip = t.clips.filter((c) => c.id !== clipId)
-          const moved = { ...found.clip, start: clampedStart, trackId: targetTrackId }
-          return repackVideoTrack(s.project, { ...t, clips: [...withoutClip, moved] })
+          // Taken out first, so a clip that was joined to it by a transition lets go of it.
+          const without = repackVideoTrack(s.project, { ...t, clips: t.clips.filter((c) => c.id !== clipId) })
+          const moved = { ...found.clip, start: clampedStart, trackId: targetTrackId, transitionIn: undefined } as Clip
+          return repackVideoTrack(s.project, { ...without, clips: [...without.clips, moved] })
         }
         return t
       })
@@ -674,11 +835,28 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return { project: touch({ ...s.project, tracks }), dirty: true, ...recordPast(s) }
     }),
 
-  trimClip: (clipId, edge, newTime) =>
+  trimClip: (clipId, edge, requestedTime) =>
     set((s) => {
       const found = findClip(s.project, clipId)
       if (!found) return {}
       const clip = found.clip
+      // On an overlay video track an edge stops at the neighbouring clip (they collide).
+      let newTime = requestedTime
+      const magnetic = isMagneticTrack(s.project, found.track.id)
+      if (!magnetic && isMainVideoTrack(s.project, found.track.id)) {
+        const prev = found.track.clips[found.index - 1]
+        if (edge === 'end') newTime = Math.min(newTime, endLimit(found.track.clips, found.index))
+        else if (prev && !clip.transitionIn) newTime = Math.max(newTime, prev.start + prev.duration)
+      } else if ((found.track.type === 'video' || found.track.type === 'effect') && !magnetic) {
+        const others = found.track.clips.filter((c) => c.id !== clipId)
+        if (edge === 'start') {
+          const prevEnd = others.filter((c) => c.start < clip.start).reduce((m, c) => Math.max(m, c.start + c.duration), 0)
+          newTime = Math.max(newTime, prevEnd)
+        } else {
+          const nextStart = others.filter((c) => c.start >= clip.start + 1e-6).reduce((m, c) => Math.min(m, c.start), Infinity)
+          newTime = Math.min(newTime, nextStart)
+        }
+      }
 
       // Frozen clips hold a single source frame; trimming just changes how long it's held,
       // not which source frame (trimIn/trimOut stay pinned together).
@@ -686,9 +864,10 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         const newDuration = edge === 'start' ? clip.start + clip.duration - newTime : newTime - clip.start
         if (newDuration < 0.1) return {}
         const patch: Partial<Clip> = { duration: newDuration }
-        if (edge === 'start' && !isMainVideoTrack(s.project, found.track.id)) patch.start = newTime
+        if (edge === 'start' && !magnetic) patch.start = newTime
+        const trimmed = shiftClipKeyframes({ ...clip, ...patch } as Clip, edge === 'start' ? newDuration - clip.duration : 0)
         const project = updateTrack(s.project, found.track.id, (t) => {
-          const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId ? ({ ...c, ...patch } as Clip) : c)) }
+          const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId ? trimmed : c)) }
           return repackVideoTrack(s.project, withPatch)
         })
         return { project, dirty: true }
@@ -711,7 +890,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         const newDuration = clip.duration - delta
         if (newDuration < 0.1) return {}
         patch = { duration: newDuration }
-        if (!isMainVideoTrack(s.project, found.track.id)) patch.start = clip.start + delta
+        if (!magnetic) patch.start = clip.start + delta
         if (clip.kind === 'media') patch = { ...patch, trimIn: clip.trimIn + delta * speed } as Partial<MediaClip>
       } else {
         let newDuration = newTime - clip.start
@@ -722,8 +901,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         patch = { duration: newDuration }
         if (clip.kind === 'media') patch = { ...patch, trimOut: clip.trimIn + newDuration * speed } as Partial<MediaClip>
       }
+      // Keyframes stay on their frames: trimming the head moves them with the picture.
+      const next = { ...clip, ...patch } as Clip
+      const trimmed = clip.kind === 'media' ? retimeClipKeyframes(clip, next as MediaClip) : shiftClipKeyframes(next, edge === 'start' ? next.duration - clip.duration : 0)
       const project = updateTrack(s.project, found.track.id, (t) => {
-        const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId ? ({ ...c, ...patch } as Clip) : c)) }
+        const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId ? trimmed : c)) }
         return repackVideoTrack(s.project, withPatch)
       })
       return { project, dirty: true }
@@ -747,14 +929,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       if (clip.kind === 'media' && clip.frozen) {
         // Both halves keep holding the same source frame, just for less time each.
         first = { ...clip, duration: firstDuration }
-        second = { ...clip, id: uuid(), start: t, duration: secondDuration, transitionIn: undefined }
+        second = shiftClipKeyframes({ ...clip, id: uuid(), start: t, duration: secondDuration, transitionIn: undefined }, -firstDuration)
       } else if (clip.kind === 'media') {
         const halves = splitMediaClipHalves(clip, firstDuration)
         first = halves.first
         second = halves.second
       } else {
         first = { ...clip, duration: firstDuration }
-        second = { ...clip, id: uuid(), start: t, duration: secondDuration, transitionIn: undefined }
+        second = shiftClipKeyframes({ ...clip, id: uuid(), start: t, duration: secondDuration, transitionIn: undefined }, -firstDuration)
       }
 
       const project = updateTrack(s.project, track.id, (tr) => {
@@ -791,13 +973,16 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         speed: 1,
         reversed: false,
         frozen: true,
-        transform: defaultTransform()
+        // The frozen picture stays exactly where it was at the cut.
+        transform: { ...clip.transform, ...transformAt(clip.transform, firstDuration), keyframes: undefined },
+        crop: clip.crop,
+        split: clip.split
       }
 
       const project = updateTrack(s.project, track.id, (tr) => {
         // On a floating overlay track nothing re-derives starts: push the second half and every
         // later clip right by the freeze's length (the main roll's repack does this by itself).
-        const floating = !isMainVideoTrack(s.project, tr.id)
+        const floating = !isMagneticTrack(s.project, tr.id)
         const end = clip.start + clip.duration
         const clips = tr.clips.map((c) => (floating && c.start >= end - 1e-6 ? ({ ...c, start: c.start + freeze.duration } as Clip) : c))
         clips[index] = first
@@ -813,7 +998,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const found = findClip(s.project, clipId)!
       const { track, clip, index } = found
       const next = track.clips[index + 1] as MediaClip
-      const merged: MediaClip = { ...(clip as MediaClip), trimOut: next.trimOut }
+      const merged = mergeClipKeyframes(clip as MediaClip, next, { ...(clip as MediaClip), trimOut: next.trimOut })
       const project = updateTrack(s.project, track.id, (t) => {
         const clips = [...t.clips]
         clips.splice(index, 2, merged)
@@ -826,15 +1011,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((s) => {
       const found = findClip(s.project, clipId)
       if (!found) return {}
-      const project = updateTrack(s.project, found.track.id, (t) => repackVideoTrack(s.project, { ...t, clips: t.clips.filter((c) => c.id !== clipId) }))
+      const project = ops.removeClips(s.project, withLinked(s.project, [clipId]), (t: Track) => repackVideoTrack(s.project, t))
       return { project, dirty: true, selectedClipId: s.selectedClipId === clipId ? null : s.selectedClipId, ...recordPast(s) }
     }),
 
   setTransition: (clipId, duration) =>
     set((s) => {
       const found = findClip(s.project, clipId)
-      const firstVideoTrack = s.project.tracks.find((t) => t.type === 'video')
-      if (!found || found.track.type !== 'video' || found.track.id !== firstVideoTrack?.id || found.index === 0) return {}
+      if (!found || !canHaveTransition(s.project, clipId)) return {}
       const project = updateTrack(s.project, found.track.id, (t) => {
         const withPatch = {
           ...t,
@@ -844,7 +1028,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
             c.id === clipId ? { ...c, transitionIn: duration > 0 ? { type: c.transitionIn?.type ?? ('crossfade' as const), duration } : undefined } : c
           )
         }
-        return repackVideoTrack(s.project, withPatch)
+        const packed = repackVideoTrack(s.project, withPatch)
+        return s.project.mainMagnetOff ? closeUpAfter(t, packed, clipId) : packed
       })
       return { project, dirty: true, ...recordPast(s) }
     }),
@@ -853,12 +1038,13 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((s) => {
       if (!canHaveTransition(s.project, clipId)) return {}
       const found = findClip(s.project, clipId)!
-      const project = updateTrack(s.project, found.track.id, (t) =>
-        repackVideoTrack(s.project, {
+      const project = updateTrack(s.project, found.track.id, (t) => {
+        const packed = repackVideoTrack(s.project, {
           ...t,
           clips: t.clips.map((c) => (c.id === clipId ? { ...c, transitionIn: transition && transition.duration > 0 ? transition : undefined } : c))
         })
-      )
+        return s.project.mainMagnetOff ? closeUpAfter(t, packed, clipId) : packed
+      })
       return { project, dirty: true, ...recordPast(s) }
     }),
 
@@ -882,7 +1068,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((s) => {
       const found = findClip(s.project, clipId)
       if (!found) return {}
-      const effect = createEffect(type, uuid())
+      const effect = newEffect(type)
       const project = updateTrack(s.project, found.track.id, (t) => ({
         ...t,
         clips: t.clips.map((c) => (c.id === clipId ? ({ ...c, effects: [...(c.effects ?? []), effect] } as Clip) : c))
@@ -890,10 +1076,29 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return { project, dirty: true, ...recordPast(s) }
     }),
 
+  addEffectLayer: (type, place) =>
+    set((s) => {
+      const effect = newEffect(type)
+      let tracks = s.project.tracks
+      let trackId = place.trackId
+      if (!trackId) {
+        trackId = uuid()
+        tracks = [...tracks, { id: trackId, type: 'effect', name: `Effects ${tracks.filter((t) => t.type === 'effect').length + 1}`, clips: [], muted: false, hidden: false }]
+      }
+      const clip: Clip = { id: uuid(), kind: 'effect', trackId, start: place.start, duration: place.duration, transform: defaultTransform(), effects: [effect] }
+      const project = updateTrack({ ...s.project, tracks }, trackId, (t) => repackVideoTrack(s.project, { ...t, clips: [...t.clips, clip] }))
+      return { project, dirty: true, selectedClipId: clip.id, selectedClipIds: [clip.id], previewAssetId: null, effectFocus: { clipId: clip.id, effectId: effect.id, nonce: Date.now() }, ...recordPast(s) }
+    }),
+
   removeClipEffect: (clipId, effectId) =>
     set((s) => {
       const found = findClip(s.project, clipId)
       if (!found) return {}
+      // A layer without effects does nothing: removing its last one removes the layer.
+      if (found.clip.kind === 'effect' && found.clip.effects?.every((e) => e.id === effectId)) {
+        const project = ops.removeClips(s.project, [clipId], (t: Track) => repackVideoTrack(s.project, t))
+        return { project, dirty: true, selectedClipId: s.selectedClipId === clipId ? null : s.selectedClipId, ...recordPast(s) }
+      }
       const project = updateTrack(s.project, found.track.id, (t) => ({
         ...t,
         clips: t.clips.map((c) => {
@@ -923,13 +1128,21 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return { project, dirty: true }
     }),
 
+  addPersonInFront: (clipId, sourceId, cutout, without) =>
+    set((s) => {
+      const source = findClip(s.project, sourceId)?.clip
+      if (source?.kind !== 'media') return {}
+      const project = addPersonInFront(s.project, clipId, source, cutout, without, { track: uuid(), clip: uuid() })
+      return project === s.project ? {} : { project: touch(project), dirty: true, ...recordPast(s) }
+    }),
+
   setClipSpeed: (clipId, speed) =>
     set((s) => {
       const found = findClip(s.project, clipId)
       if (!found || found.clip.kind !== 'media') return {}
       const clamped = Math.min(Math.max(speed, 0.1), 4)
       const project = updateTrack(s.project, found.track.id, (t) => {
-        const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId ? { ...c, speed: clamped } : c)) }
+        const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId && c.kind === 'media' ? retimeClipKeyframes(c, { ...c, speed: clamped }) : c)) }
         return repackVideoTrack(s.project, withPatch)
       })
       return { project, dirty: true }
@@ -949,7 +1162,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
           }
         : { speedCurvePoints: undefined, speedCurvePreset: undefined, speedKeyframes: undefined }
       const project = updateTrack(s.project, found.track.id, (t) => {
-        const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId ? ({ ...c, ...patch } as Clip) : c)) }
+        const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId ? retimeClipKeyframes(clip, { ...clip, ...patch }) : c)) }
         return repackVideoTrack(s.project, withPatch)
       })
       return { project, dirty: true, ...(opts?.live ? {} : recordPast(s)) }
@@ -975,7 +1188,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         // A raw keyframe list replaces any graph control points (they'd no longer match).
         const withPatch = {
           ...t,
-          clips: t.clips.map((c) => (c.id === clipId ? { ...c, speedKeyframes: sanitized, speedCurvePoints: undefined, speedCurvePreset: undefined } : c))
+          clips: t.clips.map((c) => (c.id === clipId ? retimeClipKeyframes(clip, { ...clip, speedKeyframes: sanitized, speedCurvePoints: undefined, speedCurvePreset: undefined }) : c))
         }
         return repackVideoTrack(s.project, withPatch)
       })
@@ -987,7 +1200,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const found = findClip(s.project, clipId)
       if (!found || found.clip.kind !== 'media') return {}
       const project = updateTrack(s.project, found.track.id, (t) => {
-        const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId ? { ...c, reversed } : c)) }
+        const withPatch = { ...t, clips: t.clips.map((c) => (c.id === clipId && c.kind === 'media' ? retimeClipKeyframes(c, { ...c, reversed }) : c)) }
         return repackVideoTrack(s.project, withPatch)
       })
       return { project, dirty: true }
@@ -1014,7 +1227,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   rotateClip: (clipId, deltaDegrees) =>
     set((s) => {
       const found = findClip(s.project, clipId)
-      if (!found) return {}
+      if (!found || found.clip.kind === 'effect') return {}
       const project = updateTrack(s.project, found.track.id, (t) => {
         const withPatch = {
           ...t,
@@ -1022,7 +1235,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
             if (c.id !== clipId) return c
             const current = c.transform.rotation ?? 0
             const rotation = (((current + deltaDegrees) % 360) + 360) % 360
-            return { ...c, transform: { ...c.transform, rotation } }
+            // The whole clip turns, so keyframes that carry a rotation all turn with it.
+            const keyframes = c.transform.keyframes?.map((k) => (k.rotation === undefined ? k : { ...k, rotation: k.rotation + deltaDegrees }))
+            return { ...c, transform: { ...c.transform, rotation, ...(keyframes ? { keyframes } : {}) } }
           })
         }
         return repackVideoTrack(s.project, withPatch)
@@ -1033,7 +1248,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   toggleClipFlipH: (clipId) =>
     set((s) => {
       const found = findClip(s.project, clipId)
-      if (!found) return {}
+      if (!found || found.clip.kind === 'effect') return {}
       const project = updateTrack(s.project, found.track.id, (t) => {
         const withPatch = {
           ...t,
@@ -1077,6 +1292,29 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return { project, dirty: true, ...(record ? recordPast(s) : {}) }
     }),
 
+  setClipAdjust: (clipId, adjust, record = true) =>
+    set((s) => {
+      const found = findClip(s.project, clipId)
+      if (!found || found.clip.kind !== 'media') return {}
+      const value = adjust && !isAdjustEmpty(adjust) ? adjust : undefined
+      const project = updateTrack(s.project, found.track.id, (t) => ({
+        ...t,
+        clips: t.clips.map((c) => (c.id === clipId && c.kind === 'media' ? { ...c, adjust: value } : c))
+      }))
+      return { project, dirty: true, ...(record ? recordPast(s) : {}) }
+    }),
+
+  setClipLook: (clipId, patch, record = true) =>
+    set((s) => {
+      const found = findClip(s.project, clipId)
+      if (!found || found.clip.kind !== 'media') return {}
+      const project = updateTrack(s.project, found.track.id, (t) => ({
+        ...t,
+        clips: t.clips.map((c) => (c.id === clipId && c.kind === 'media' ? { ...c, ...patch } : c))
+      }))
+      return { project, dirty: true, ...(record ? recordPast(s) : {}) }
+    }),
+
   setClipAnimations: (clipId, animations, record = true) =>
     set((s) => {
       const found = findClip(s.project, clipId)
@@ -1089,13 +1327,13 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return { project, dirty: true, ...(record ? recordPast(s) : {}) }
     }),
 
-  setTextTracking: (clipId, tracking) =>
+  setClipTracking: (clipId, tracking) =>
     set((s) => {
       const found = findClip(s.project, clipId)
-      if (!found || found.clip.kind !== 'text') return {}
+      if (!found || (found.clip.kind !== 'text' && found.clip.kind !== 'media')) return {}
       const project = updateTrack(s.project, found.track.id, (t) => ({
         ...t,
-        clips: t.clips.map((c) => (c.id === clipId && c.kind === 'text' ? { ...c, tracking } : c))
+        clips: t.clips.map((c) => (c.id === clipId && (c.kind === 'text' || c.kind === 'media') ? { ...c, tracking } : c))
       }))
       return { project, dirty: true, ...recordPast(s) }
     }),
@@ -1113,7 +1351,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     }),
 
   setClipSourceOverride: (clipId, override) =>
-    set((s) => {
+    rawSet((s) => {
       const found = findClip(s.project, clipId)
       if (!found || found.clip.kind !== 'media') return {}
       const project = updateTrack(s.project, found.track.id, (t) => ({
@@ -1126,24 +1364,29 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   focusEffect: (clipId, effectId) =>
     set({ selectedClipId: clipId, previewAssetId: null, effectFocus: { clipId, effectId, nonce: Date.now() } }),
   selectClip: (clipId) =>
-    set((s) => ({
-      selectedClipId: clipId,
-      selectedClipIds: clipId ? ops.expandGroups(s.project, [clipId]) : [],
-      previewAssetId: clipId ? null : s.previewAssetId
-    })),
+    set((s) => {
+      if (clipId && findClip(s.project, clipId)?.track.locked) return {}
+      return {
+        selectedClipId: clipId,
+        selectedClipIds: clipId ? withoutLocked(s.project, ops.expandGroups(s.project, [clipId])) : [],
+        previewAssetId: clipId ? null : s.previewAssetId
+      }
+    }),
 
   setSelection: (clipIds) =>
     set((s) => {
-      const ids = ops.expandGroups(s.project, clipIds)
-      return { selectedClipIds: ids, selectedClipId: ids.length ? clipIds[clipIds.length - 1] ?? ids[ids.length - 1] : null, previewAssetId: ids.length ? null : s.previewAssetId }
+      const picked = withoutLocked(s.project, clipIds)
+      const ids = withoutLocked(s.project, ops.expandGroups(s.project, picked))
+      return { selectedClipIds: ids, selectedClipId: ids.length ? picked[picked.length - 1] ?? ids[ids.length - 1] : null, previewAssetId: ids.length ? null : s.previewAssetId }
     }),
 
   moveClipToNewTrack: (clipId, start) =>
     set((s) => {
       const found = findClip(s.project, clipId)
-      if (!found || found.track.type !== 'video') return {}
-      const count = s.project.tracks.filter((t) => t.type === 'video').length + 1
-      const track: Track = { id: uuid(), type: 'video', name: `Video ${count}`, clips: [], muted: false, hidden: false }
+      const type = found?.track.type
+      if (!found || (type !== 'video' && type !== 'effect')) return {}
+      const count = s.project.tracks.filter((t) => t.type === type).length + 1
+      const track: Track = { id: uuid(), type, name: `${type === 'video' ? 'Video' : 'Effects'} ${count}`, clips: [], muted: false, hidden: false }
       const withTrack = { ...s.project, tracks: [...s.project.tracks, track] }
       const moved = { ...found.clip, start: Math.max(0, start), trackId: track.id, transitionIn: undefined } as Clip
       const tracks = withTrack.tracks.map((t) => {
@@ -1183,7 +1426,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   toggleClipSelection: (clipId) =>
     set((s) => {
       const current = selectionOf(s)
-      const unit = ops.expandGroups(s.project, [clipId])
+      const unit = withoutLocked(s.project, ops.expandGroups(s.project, [clipId]))
+      if (unit.length === 0) return {}
       if (current.includes(clipId)) {
         const rest = current.filter((id) => !unit.includes(id))
         return { selectedClipIds: rest, selectedClipId: rest.length ? (rest.includes(s.selectedClipId ?? '') ? s.selectedClipId : rest[rest.length - 1]) : null }
@@ -1194,7 +1438,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   copySelection: () => set((s) => ({ clipboard: ops.copyClips(s.project, selectionOf(s)) ?? s.clipboard })),
 
   cutSelection: () => {
-    get().copySelection()
+    set((s) => ({ clipboard: ops.copyClips(s.project, withLinked(s.project, selectionOf(s))) ?? s.clipboard }))
     get().deleteSelection()
   },
 
@@ -1221,7 +1465,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   deleteSelection: () =>
     set((s) => {
-      const ids = selectionOf(s)
+      const ids = withLinked(s.project, selectionOf(s))
       if (ids.length === 0) return {}
       return { project: ops.removeClips(s.project, ids, (t: Track) => repackVideoTrack(s.project, t)), dirty: true, selectedClipId: null, selectedClipIds: [], ...recordPast(s) }
     }),
@@ -1284,6 +1528,84 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       return { project, dirty: true, ...recordPast(s) }
     }),
 
+  splitScreen: () => {
+    const s = get()
+    const ids = selectionOf(s)
+    if (!canSplitScreen(s.project, ids)) return
+    const cut = (clip: MediaClip, at: number) => {
+      if (!clip.frozen) return splitMediaClipHalves(clip, at)
+      const second = { ...clip, id: uuid(), start: clip.start + at, duration: clip.duration - at, transitionIn: undefined }
+      return { first: { ...clip, duration: at }, second: shiftClipKeyframes(second, -at) as MediaClip }
+    }
+    const made = createSplit(s.project, ids, { newId: uuid, cut, repack: repackVideoTrack })
+    if (!made) return
+    const paneId = made.clipIds[1]
+    set((cur) => ({ project: touch(made.project), dirty: true, selectedClipId: paneId, selectedClipIds: [paneId], previewAssetId: null, ...recordPast(cur) }))
+    // Show it: the divider is on the preview while the playhead is on the split screen.
+    const clip = findClip(get().project, paneId)?.clip
+    if (clip && (s.playhead < clip.start || s.playhead >= clip.start + clip.duration)) set({ playhead: clip.start })
+  },
+
+  editSplitScreen: (splitId, patch, opts) =>
+    set((s) => {
+      const project = 'remove' in patch ? removeSplit(s.project, splitId) : editSplit(s.project, splitId, patch)
+      return project === s.project ? {} : { project: touch(project), dirty: true, ...(opts?.live ? {} : recordPast(s)) }
+    }),
+
+  setPaneView: (clipId, view) =>
+    set((s) => {
+      const found = findClip(s.project, clipId)
+      if (!found) return {}
+      const project = updateTrack(s.project, found.track.id, (t) => ({
+        ...t,
+        clips: t.clips.map((c) => (c.id === clipId && c.kind === 'media' && c.split ? { ...c, split: { ...c.split, ...view } } : c))
+      }))
+      return { project, dirty: true }
+    }),
+
+  replaceTextWithImage: (textClipId, asset, fields) =>
+    set((s) => {
+      const found = findClip(s.project, textClipId)
+      if (!found || found.clip.kind !== 'text') return {}
+      const text = found.clip
+      const assets = s.project.assets.some((a) => a.id === asset.id) ? s.project.assets : [...s.project.assets, asset]
+      const clip: MediaClip = {
+        id: uuid(),
+        kind: 'media',
+        trackId: '',
+        start: text.start,
+        duration: text.duration,
+        trimIn: 0,
+        trimOut: text.duration,
+        assetId: asset.id,
+        volume: 1,
+        muted: false,
+        speed: 1,
+        reversed: false,
+        frozen: false,
+        ...fields
+      }
+      let tracks = s.project.tracks.map((t) => (t.id === found.track.id ? { ...t, clips: t.clips.filter((c) => c.id !== textClipId) } : t))
+      const videos = tracks.filter((t) => t.type === 'video')
+      const top = videos[videos.length - 1]
+      const end = clip.start + clip.duration
+      const topFree =
+        top && videos.length > 1 && !top.hidden && !top.clips.some((c) => c.start < end - 1e-6 && c.start + c.duration > clip.start + 1e-6)
+      let project: Project
+      if (topFree) {
+        clip.trackId = top.id
+        project = { ...s.project, assets, tracks }
+        project = { ...project, tracks: tracks.map((t) => (t.id === top.id ? repackVideoTrack(project, { ...t, clips: [...t.clips, clip] }) : t)) }
+      } else {
+        const track: Track = { id: uuid(), type: 'video', name: `Video ${videos.length + 1}`, clips: [], muted: false, hidden: false }
+        clip.trackId = track.id
+        tracks = [...tracks, track]
+        project = { ...s.project, assets, tracks }
+        project = { ...project, tracks: tracks.map((t) => (t.id === track.id ? repackVideoTrack(project, { ...t, clips: [clip] }) : t)) }
+      }
+      return { project: touch(project), dirty: true, selectedClipId: clip.id, selectedClipIds: [clip.id], ...recordPast(s) }
+    }),
+
   applyCompound: (clipIds, asset) =>
     set((s) => {
       const withAsset = { ...s.project, assets: [...s.project.assets, asset] }
@@ -1301,10 +1623,16 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       dirty: true,
       ...recordPast(s)
     })),
+  setExportSettings: (exportSettings) =>
+    set((s) => {
+      const withSettings = (p: Project): Project => ({ ...p, exportSettings })
+      return { project: withSettings(s.project), dirty: true, past: s.past.map(withSettings), future: s.future.map(withSettings) }
+    }),
   setPlayhead: (t) => set({ playhead: Math.max(0, t), previewAssetId: null }),
   setIsPlaying: (v) => set({ isPlaying: v }),
-  setZoom: (pxPerSecond) => set({ pxPerSecond: Math.min(Math.max(pxPerSecond, 1), 400) })
-}))
+  setZoom: (pxPerSecond) => set({ pxPerSecond: Math.min(Math.max(pxPerSecond, MIN_PX_PER_SECOND), 400) })
+  }
+})
 
 export function getProjectDuration(project: Project): number {
   return projectDuration(project)

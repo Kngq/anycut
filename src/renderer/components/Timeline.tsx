@@ -1,19 +1,31 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Slider from './Slider'
-import { isMainVideoTrack, selectionOf, useProjectStore } from '../state/projectStore'
-import ClipContextMenu from './ClipContextMenu'
+import { canInsertFreezeFrame, isMagneticTrack, MIN_PX_PER_SECOND, selectionOf, useProjectStore } from '../state/projectStore'
+import ClipContextMenu, { keys } from './ClipContextMenu'
+import { clipVolumeAt, offsetVolume } from '@shared/keyframes'
+import { addVolumeKeyframeAt, KeyframeMarkers, VolumeEnvelope } from './KeyframeMarkers'
+import TimelineMarkers from './TimelineMarkers'
+import VoiceoverButton from './VoiceoverButton'
 import { useLayoutStore, TRACK_HEIGHTS, type TrackHeightMode } from '../state/layoutStore'
 import { clipAudioFades, effectCatalogEntry, formatMMSS, projectDuration, TRANSITION_CATALOG, type Clip, type MediaAsset, type MediaClip, type ThumbnailCover, type Track } from '@shared/types'
+import { linkedClipIds } from '@shared/linkage'
+import { canSplitScreen } from '@shared/splitScreen'
+import { IconSplitScreen } from './SplitScreen'
+import { isMainVideoTrack } from '@shared/mainTrack'
 import { displayTracks } from '@shared/trackOrder'
+import { markerTimes, nearestSnap } from '@shared/markers'
 import { resolveDrop, type DragPayload, type DropResolution } from '@shared/dropTargets'
 import { clipDrawInsets, resizedTransitionDuration, transitionBlocks, type TransitionBlock } from '@shared/transitionBlocks'
 import { resolveMediaDrop, snapFreeStart, trackForAsset as trackForAssetIn, type MediaDropGhost } from '@shared/mediaDrop'
 import { ASSET_DRAG_MIME, assetsFromPaths, droppedFilePaths, isMediaDrag } from '../media'
 import { activeAssetDragId, activeAssetDragIds, activeDragPayload, endAssetDrag, endFxDrag, isFxDrag, readFxPayload } from '../dragPayload'
 import { useToastStore } from '../state/toastStore'
+import { importDroppedSubtitles } from '../subtitleIO'
 
 /** Width of the sticky track label column; lanes and the ruler's 0s mark start after it. */
 const LABEL_WIDTH = 90
+/** Height of the sticky ruler (matches .ruler in styles.css). */
+const RULER_HEIGHT = 24
 
 /** Clip decoration heights (default mode baseline; scaled per track-height mode in the component). */
 const TRACK_VIDEO_WAVE_HEIGHT = 24 // waveform strip under a video clip's thumbnails
@@ -51,10 +63,13 @@ const TRIM_HANDLE_PX = 12
 const TRIM_DEADZONE_PX = 3
 /** A trimmed edge snaps to clip edges / the playhead within this many px. */
 const TRIM_SNAP_PX = 8
+/** Scrubbing snaps the playhead to markers within this many px (⌘/Ctrl turns it off). */
+const PLAYHEAD_SNAP_PX = 6
 
 /** Live hover state of an effect/transition drag: what a drop here would do (the ghost). */
 interface FxDropState {
-  trackId: string
+  /** The hovered row; null = the empty space above the rows. */
+  trackId: string | null
   payload: DragPayload
   resolution: DropResolution
   /** Pointer x within the lane (px), for placing the reject chip. */
@@ -83,6 +98,11 @@ function sameGhost(a: MediaGhostState | null, b: MediaGhostState | null): boolea
   return a.trackId === b.trackId && a.start === b.start && a.snapTime === b.snapTime && a.snapKind === b.snapKind && a.name === b.name
 }
 
+/** What an effect layer is called on the timeline: its effects' names. */
+function effectNames(clip: Clip): string {
+  return (clip.effects ?? []).map((fx) => effectCatalogEntry(fx.type)?.label ?? fx.type).join(' + ')
+}
+
 function payloadLabel(payload: DragPayload): string {
   if (payload.kind === 'effect') return effectCatalogEntry(payload.type)?.label ?? payload.type
   return TRANSITION_CATALOG.find((t) => t.type === payload.type)?.label ?? payload.type
@@ -94,7 +114,7 @@ interface TrimState {
 }
 
 function clipClassName(clip: Clip, track: Track): string {
-  if (clip.kind === 'text') return 'text'
+  if (clip.kind !== 'media') return clip.kind
   return track.type === 'audio' ? 'audio' : 'video'
 }
 
@@ -279,6 +299,12 @@ const IconRotate = (
     <path d="M4 20v-4h4" />
   </Icon>
 )
+const IconFreeze = (
+  <Icon>
+    <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
+    <path d="M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5" />
+  </Icon>
+)
 const IconAddVideo = (
   <Icon>
     <rect x="3" y="6" width="12" height="12" rx="2" />
@@ -296,6 +322,103 @@ const IconAddAudio = (
   </Icon>
 )
 
+const IconMagnet = (
+  <Icon>
+    <path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z" />
+    <path d="M6 8h4M14 8h4" />
+  </Icon>
+)
+const IconSnap = (
+  <Icon>
+    <line x1="12" y1="3" x2="12" y2="21" strokeDasharray="2 2.5" />
+    <path d="M2.5 12h6M6 9.5 8.5 12 6 14.5" />
+    <path d="M21.5 12h-6M18 9.5 15.5 12l2.5 2.5" />
+  </Icon>
+)
+const IconLink = (
+  <Icon>
+    <path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1" />
+    <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+  </Icon>
+)
+const IconZoomFit = (
+  <Icon>
+    <path d="M4 5v14M20 5v14" />
+    <path d="M7 12h10M9.5 9.5 7 12l2.5 2.5M14.5 9.5 17 12l-2.5 2.5" />
+  </Icon>
+)
+const IconFilm = (
+  <Icon>
+    <rect x="3.5" y="5" width="17" height="14" rx="2" />
+    <path d="M8 5v14M16 5v14M3.5 9.7H8M3.5 14.3H8M16 9.7h4.5M16 14.3h4.5" />
+  </Icon>
+)
+const IconLock = (
+  <Icon>
+    <rect x="5.5" y="11" width="13" height="9" rx="2" />
+    <path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" />
+  </Icon>
+)
+const IconUnlock = (
+  <Icon>
+    <rect x="5.5" y="11" width="13" height="9" rx="2" />
+    <path d="M8.5 11V8a3.5 3.5 0 0 1 6.7-1.4" />
+  </Icon>
+)
+const IconEye = (
+  <Icon>
+    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+    <circle cx="12" cy="12" r="2.8" />
+  </Icon>
+)
+const IconEyeOff = (
+  <Icon>
+    <path d="M9.5 5.8A9 9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.7 3.4M6.3 7.5A16.5 16.5 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.5-1.2" />
+    <path d="M4 4l16 16" />
+  </Icon>
+)
+const IconSpeaker = (
+  <Icon>
+    <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />
+    <path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />
+  </Icon>
+)
+const IconSpeakerOff = (
+  <Icon>
+    <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />
+    <path d="M16 9.5l5 5M21 9.5l-5 5" />
+  </Icon>
+)
+
+/** A track's buttons, left of its lane: lock, hide (what it shows) and mute (what it plays). */
+function TrackHeader({ track }: { track: Track }) {
+  const setTrackState = useProjectStore((s) => s.setTrackState)
+  const button = (on: boolean, onIcon: React.ReactNode, offIcon: React.ReactNode, label: string, toggle: () => void) => (
+    <button
+      className={`track-btn ${on ? 'on' : ''}`}
+      aria-pressed={on}
+      aria-label={`${label} ${track.name}`}
+      title={`${label} ${track.name}`}
+      onMouseDown={(e) => e.preventDefault()} // keep Space for play/pause, not the button
+      onClick={toggle}
+    >
+      {on ? onIcon : offIcon}
+    </button>
+  )
+  return (
+    <div className="track-label">
+      {/* An empty track has nothing to lock, hide or mute, unless one of those is still on. */}
+      {(track.clips.length > 0 || track.locked || track.hidden || track.muted) && (
+        <>
+          {button(!!track.locked, IconLock, IconUnlock, track.locked ? 'Unlock' : 'Lock', () => setTrackState(track.id, { locked: !track.locked }))}
+          {track.type !== 'audio' && button(track.hidden, IconEyeOff, IconEye, track.hidden ? 'Show' : 'Hide', () => setTrackState(track.id, { hidden: !track.hidden }))}
+          {(track.type === 'video' || track.type === 'audio') && button(track.muted, IconSpeakerOff, IconSpeaker, track.muted ? 'Unmute' : 'Mute', () => setTrackState(track.id, { muted: !track.muted }))}
+        </>
+      )}
+    </div>
+  )
+}
+
 interface ToolButtonProps {
   icon: React.ReactNode
   label: string
@@ -312,6 +435,7 @@ function ToolButton({ icon, label, shortcut, active, disabled, onClick }: ToolBu
   return (
     <button
       className={`tl-tool ${active ? 'active' : ''}`}
+      aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
       aria-label={label}
@@ -333,11 +457,12 @@ function sameFxDrop(a: FxDropState, b: FxDropState): boolean {
   if (ra.kind !== rb.kind) return false
   if (ra.kind === 'attach' && rb.kind === 'attach') return ra.clipId === rb.clipId
   if (ra.kind === 'transition' && rb.kind === 'transition') return ra.rightClipId === rb.rightClipId && ra.duration === rb.duration
+  if (ra.kind === 'layer' && rb.kind === 'layer') return ra.trackId === rb.trackId && ra.start === rb.start && ra.duration === rb.duration
   // Reject chips follow the pointer, so only skip tiny moves.
   return ra.kind === 'reject' && rb.kind === 'reject' && ra.reason === rb.reason && Math.abs(a.laneX - b.laneX) < 4
 }
 
-/** Height of a text/caption track row (CapCut keeps these compact). */
+/** Height of a text/caption or effect track row (CapCut keeps these compact). */
 const TEXT_ROW_HEIGHT = 36
 
 export default function Timeline() {
@@ -350,7 +475,13 @@ export default function Timeline() {
   const deleteSelection = useProjectStore((s) => s.deleteSelection)
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; clipId: string | null } | null>(null)
   // CapCut row order: text/captions above the video, audio below.
-  const rowTracks = useMemo(() => displayTracks(project), [project])
+  const allRows = useMemo(() => displayTracks(project), [project])
+  // Before anything is added, only the main track shows, as one big drop area.
+  const isEmpty = project.tracks.every((t) => t.clips.length === 0)
+  const rowTracks = useMemo(() => {
+    const main = isEmpty ? allRows.find((t) => isMainVideoTrack(project, t.id)) : undefined
+    return main ? [main] : allRows
+  }, [allRows, isEmpty, project])
   const selectedIds = useMemo(() => selectionOf({ project, selectedClipId, selectedClipIds }), [project, selectedClipId, selectedClipIds])
   const missingAssetIds = useProjectStore((s) => s.missingAssetIds)
   const setPlayhead = useProjectStore((s) => s.setPlayhead)
@@ -371,8 +502,11 @@ export default function Timeline() {
   const removeClip = useProjectStore((s) => s.removeClip)
   const rotateClip = useProjectStore((s) => s.rotateClip)
   const toggleClipFlipH = useProjectStore((s) => s.toggleClipFlipH)
+  const insertFreezeFrame = useProjectStore((s) => s.insertFreezeFrame)
+  const canFreeze = useProjectStore((s) => canInsertFreezeFrame(s.project, s.playhead, s.selectedClipId))
   const undo = useProjectStore((s) => s.undo)
   const addClipEffect = useProjectStore((s) => s.addClipEffect)
+  const addEffectLayer = useProjectStore((s) => s.addEffectLayer)
   const setClipTransition = useProjectStore((s) => s.setClipTransition)
   const focusEffect = useProjectStore((s) => s.focusEffect)
   const pushToast = useToastStore((s) => s.push)
@@ -386,6 +520,16 @@ export default function Timeline() {
   const videoWaveHeight = trackHeightMode === 'tall' ? 30 : TRACK_VIDEO_WAVE_HEIGHT
   const audioWaveHeight = trackHeightMode === 'tall' ? Math.round(rowHeight * 0.7) : TRACK_AUDIO_WAVE_HEIGHT
   const redo = useProjectStore((s) => s.redo)
+  const magnet = !project.mainMagnetOff
+  const setMainMagnet = useProjectStore((s) => s.setMainMagnet)
+  const beginLinkedDrag = useProjectStore((s) => s.beginLinkedDrag)
+  const endLinkedDrag = useProjectStore((s) => s.endLinkedDrag)
+  const snapping = useLayoutStore((s) => s.snapping)
+  const setSnapping = useLayoutStore((s) => s.setSnapping)
+  const linkage = useLayoutStore((s) => s.linkage)
+  const setLinkage = useLayoutStore((s) => s.setLinkage)
+  /** Auto snapping, unless ⌘/Ctrl is held to switch it off for one drag. */
+  const snapOn = (e: { metaKey: boolean; ctrlKey: boolean }) => useLayoutStore.getState().snapping && !(e.metaKey || e.ctrlKey)
   const canUndo = useProjectStore((s) => s.past.length > 0)
   const canRedo = useProjectStore((s) => s.future.length > 0)
 
@@ -431,6 +575,9 @@ export default function Timeline() {
   }, [])
   // Available width of the scroll container, tracked so the timeline can stretch to fill it
   // when the content is shorter than the panel (and still scroll when it's longer).
+  const canTransform = !!selectedClipId && project.tracks.some((t) => t.type !== 'effect' && t.clips.some((c) => c.id === selectedClipId))
+  const canSplit = canSplitScreen(project, selectedIds)
+  const splitScreen = useProjectStore((s) => s.splitScreen)
   const [wrapWidth, setWrapWidth] = useState(0)
   // Horizontal scroll offset of the timeline, tracked so clip decorations (filmstrip, waveform)
   // can render only the slice that's actually on screen — essential at high zoom, where a clip
@@ -477,7 +624,7 @@ export default function Timeline() {
   // half of that divided by the duration gives the px/second floor. Falls back to the store's
   // own floor (10) until the container has been measured.
   const laneWidth = Math.max(0, wrapWidth - LABEL_WIDTH)
-  const minPxPerSecond = laneWidth > 0 ? Math.max(1, (laneWidth / 2) / duration) : 10
+  const minPxPerSecond = laneWidth > 0 ? Math.max(MIN_PX_PER_SECOND, (laneWidth / 2) / duration) : 10
   const maxPxPerSecond = 400
 
   // Zoom only ever changes by the user's hand: ⌘/Ctrl + scroll (or a trackpad pinch) here, or the
@@ -513,6 +660,49 @@ export default function Timeline() {
     el.scrollLeft = Math.max(0, LABEL_WIDTH + a.t * pxPerSecond - a.offset)
   }, [pxPerSecond])
 
+  /** Zoom to fit: the whole project on screen, from its start. contentWidth's tail stays inside
+   *  the panel, so there's nothing left to scroll. */
+  function zoomToFit() {
+    const el = wrapRef.current
+    if (!el) return
+    const length = projectDuration(useProjectStore.getState().project) || 10
+    setZoom(Math.max(MIN_PX_PER_SECOND, (el.clientWidth - 200) / Math.max(length, 10)))
+    el.scrollLeft = 0
+  }
+
+  // When the tracks don't all fit, a project still opens with its main track in the middle.
+  const mainTrackId = rowTracks.find((t) => isMainVideoTrack(project, t.id))?.id
+  useLayoutEffect(() => {
+    const el = wrapRef.current
+    const lane = mainTrackId && trackRowRefs.current.get(mainTrackId)
+    if (!el || !lane) return
+    const view = el.getBoundingClientRect()
+    const row = lane.getBoundingClientRect()
+    el.scrollTop += row.top + row.height / 2 - (view.top + RULER_HEIGHT + view.bottom) / 2
+    // Only when a project opens: later edits must not move the view.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id])
+
+  // Timeline switches: P magnet, N snapping, ⌘L linkage, ⇧Z zoom to fit.
+  const shortcutsRef = useRef<(e: KeyboardEvent) => void>(() => {})
+  shortcutsRef.current = (e) => {
+    const el = e.target as HTMLElement | null
+    if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return
+    if (e.altKey || e.repeat) return
+    const mod = e.metaKey || e.ctrlKey
+    if (mod && !e.shiftKey && e.code === 'KeyL') setLinkage(!linkage)
+    else if (!mod && e.shiftKey && e.code === 'KeyZ') zoomToFit()
+    else if (!mod && !e.shiftKey && e.code === 'KeyP') setMainMagnet(!magnet)
+    else if (!mod && !e.shiftKey && e.code === 'KeyN') setSnapping(!snapping)
+    else return
+    e.preventDefault()
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => shortcutsRef.current(e)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   function timeAt(clientX: number): number {
     const rect = bodyRef.current?.getBoundingClientRect()
     if (!rect) return 0
@@ -545,7 +735,7 @@ export default function Timeline() {
       time: timeAt(e.clientX),
       pxPerSecond,
       playhead: state.playhead,
-      snap: !(e.metaKey || e.ctrlKey)
+      snap: snapOn(e)
     })
     if (!ghost) return null
     // Several bin items dragged together: the ghost spans all of them (they land back to back).
@@ -563,22 +753,25 @@ export default function Timeline() {
     const overVideoOnOverlay =
       kind === 'video' &&
       landed?.type === 'video' &&
-      !isMainVideoTrack(state.project, landed.id) &&
+      !isMagneticTrack(state.project, landed.id) &&
       landed.clips.some((c) => c.start < ghost.start + ghost.duration - 1e-6 && c.start + c.duration > ghost.start + 1e-6)
-    const newTrack = kind === 'video' && (track.type === 'text' || overVideoOnOverlay)
+    const newTrack = kind === 'video' && (track.type === 'text' || track.type === 'effect' || overVideoOnOverlay)
+    if (landed?.locked && !newTrack) return null
     return { ...ghost, name: asset.name, kind, newTrack }
   }
 
   /** One decision point for hover AND drop (CapCut's model): the same resolver result drives
    *  the ghost and the commit, so what you see before releasing is what you get. */
-  function resolveFxAt(e: React.DragEvent, track: Track, payload: DragPayload): FxDropState {
+  function resolveFxAt(e: React.DragEvent, track: Track | null, payload: DragPayload): FxDropState {
     const rect = bodyRef.current?.getBoundingClientRect()
     const laneX = rect ? e.clientX - rect.left - LABEL_WIDTH : 0
-    const resolution = resolveDrop(useProjectStore.getState().project, payload, { trackId: track.id, time: timeAt(e.clientX), pxPerSecond })
-    return { trackId: track.id, payload, resolution, laneX }
+    const state = useProjectStore.getState()
+    const trackId = track?.id ?? null
+    const resolution = resolveDrop(state.project, payload, { trackId, time: timeAt(e.clientX), pxPerSecond, playhead: state.playhead, snap: snapOn(e) })
+    return { trackId, payload, resolution, laneX }
   }
 
-  function onFxDragOver(e: React.DragEvent, track: Track) {
+  function onFxDragOver(e: React.DragEvent, track: Track | null) {
     const payload = activeDragPayload()
     if (!payload) return
     const next = resolveFxAt(e, track, payload)
@@ -625,7 +818,7 @@ export default function Timeline() {
     }
   }
 
-  function onFxDrop(e: React.DragEvent, track: Track) {
+  function onFxDrop(e: React.DragEvent, track: Track | null) {
     e.preventDefault()
     const payload = readFxPayload(e.dataTransfer)
     setFxDrop(null)
@@ -636,8 +829,10 @@ export default function Timeline() {
       addClipEffect(resolution.clipId, payload.type)
       // Reveal the new effect in the Inspector, like CapCut selecting the segment it landed on.
       const clip = useProjectStore.getState().project.tracks.flatMap((t) => t.clips).find((c) => c.id === resolution.clipId)
-      const added = clip?.kind === 'media' ? clip.effects?.[clip.effects.length - 1] : undefined
+      const added = clip?.effects?.[clip.effects.length - 1]
       if (added) focusEffect(resolution.clipId, added.id)
+    } else if (resolution.kind === 'layer' && payload.kind === 'effect') {
+      addEffectLayer(payload.type, resolution)
     } else if (resolution.kind === 'transition' && payload.kind === 'transition') {
       setClipTransition(resolution.rightClipId, { type: payload.type, duration: resolution.duration })
       selectClip(resolution.rightClipId)
@@ -655,6 +850,7 @@ export default function Timeline() {
     // DataTransfer is only readable during the event, so read everything before awaiting.
     const dropTime = timeAt(e.clientX)
     const assetId = e.dataTransfer.getData(ASSET_DRAG_MIME)
+    importDroppedSubtitles(e.dataTransfer)
     const paths = assetId ? [] : droppedFilePaths(e.dataTransfer)
 
     // A single bin asset commits exactly where its ghost was drawn (same resolver).
@@ -713,6 +909,7 @@ export default function Timeline() {
     scrubbingRef.current = true
     const scrubEnd = (totalWidth - LABEL_WIDTH) / pxPerSecond
     let pointerX = e.clientX
+    let snap = !(e.metaKey || e.ctrlKey)
     let raf = 0
 
     /** The playhead follows the pointer, held inside the visible lane: past an edge the timeline
@@ -721,7 +918,10 @@ export default function Timeline() {
       const el = wrapRef.current
       // Never past the end of the timeline: the playhead line would widen the scroll area and
       // auto-scroll would run on into empty space.
-      const end = (n: number) => setPlayhead(Math.min(n, scrubEnd))
+      const end = (n: number) => {
+        const marker = snap ? nearestSnap(markerTimes(useProjectStore.getState().project), n, PLAYHEAD_SNAP_PX / pxPerSecond) : null
+        setPlayhead(Math.min(marker ?? n, scrubEnd))
+      }
       if (!el) return end(timeAt(pointerX))
       const r = el.getBoundingClientRect()
       const laneLeft = r.left + LABEL_WIDTH
@@ -745,6 +945,7 @@ export default function Timeline() {
     }
     function onMove(ev: MouseEvent) {
       pointerX = ev.clientX
+      snap = !(ev.metaKey || ev.ctrlKey)
       follow()
       if (!raf) raf = requestAnimationFrame(tick)
     }
@@ -776,8 +977,9 @@ export default function Timeline() {
   /**
    * Where the clip being dragged would land, resolved live from the pointer (CapCut's model: the
    * ghost you see is exactly what the drop does).
-   *  - Main video track: an insertion point between its clips; the clips part to show the gap.
-   *  - Overlay video / audio / text: the dragged start, snapped to edges / the playhead.
+   *  - Main video track (magnet on): an insertion point between its clips; the clips part to show the gap.
+   *  - Overlay video / audio / text, and the main track with its magnet off: the dragged start, snapped to edges / the playhead.
+   *  - Effect layers: any effect row, or a new one when another layer is in the way.
    *  - A video dropped on top of another video on an overlay track, or onto a text row, goes on a
    *    new overlay track instead.
    */
@@ -790,11 +992,11 @@ export default function Timeline() {
     const target = project.tracks.find((t) => t.id === targetId)
     if (!source || !clip || !target) return { kind: 'none' }
     const raw = Math.max(0, d.clipStartPx + d.dx) / pxPerSecond
-    const snapped = d.snap ? snapFreeStart(project, raw, clip.duration, pxPerSecond, st.playhead, clip.id) : { start: raw, snapTime: null }
+    const snapped = d.snap ? snapFreeStart(project, raw, clip.duration, pxPerSecond, st.playhead, [clip.id, ...(linkage ? linkedClipIds(project, [clip.id]) : [])]) : { start: raw, snapTime: null }
     if (source.type === 'video') {
-      if (target.type === 'text') return { kind: 'newTrack', start: snapped.start, snapTime: snapped.snapTime }
-      if (target.type !== 'video') return { kind: 'none' }
-      if (isMainVideoTrack(project, target.id)) {
+      if (target.type === 'text' || target.type === 'effect') return { kind: 'newTrack', start: snapped.start, snapTime: snapped.snapTime }
+      if (target.type !== 'video' || target.locked) return { kind: 'none' }
+      if (isMagneticTrack(project, target.id)) {
         const siblings = target.clips.filter((c) => c.id !== d.clipId)
         const shift = mainRemovalShift(target, d.clipId)
         let index = siblings.length
@@ -813,7 +1015,14 @@ export default function Timeline() {
       if (overlaps) return { kind: 'newTrack', start: snapped.start, snapTime: snapped.snapTime }
       return { kind: 'free', trackId: target.id, start: snapped.start, snapTime: snapped.snapTime }
     }
-    if (target.type !== source.type) return { kind: 'none' }
+    if (source.type === 'effect') {
+      // A layer keeps to effect rows, and gets a new one where another layer is in the way.
+      const row = target.type === 'effect' && !target.locked ? target : source
+      const end = snapped.start + clip.duration
+      if (row.clips.some((c) => c.id !== d.clipId && c.start < end - 1e-6 && c.start + c.duration > snapped.start + 1e-6)) return { kind: 'newTrack', start: snapped.start, snapTime: snapped.snapTime }
+      return { kind: 'free', trackId: row.id, start: snapped.start, snapTime: snapped.snapTime }
+    }
+    if (target.type !== source.type || target.locked) return { kind: 'none' }
     return { kind: 'free', trackId: target.id, start: snapped.start, snapTime: snapped.snapTime }
   }
 
@@ -863,7 +1072,7 @@ export default function Timeline() {
 
     function onMove(ev: MouseEvent) {
       if (!dragRef.current) return
-      dragRef.current = { ...dragRef.current, dx: ev.clientX - dragRef.current.pointerStartX, pointerY: ev.clientY, snap: !(ev.metaKey || ev.ctrlKey) }
+      dragRef.current = { ...dragRef.current, dx: ev.clientX - dragRef.current.pointerStartX, pointerY: ev.clientY, snap: snapOn(ev) }
       setDrag(dragRef.current)
     }
     function onUp(ev: MouseEvent) {
@@ -875,7 +1084,7 @@ export default function Timeline() {
       if (!d) return
       // A plain click shouldn't count as a move (it would mark the project dirty for nothing).
       if (Math.abs(ev.clientX - d.pointerStartX) < 3 && Math.abs(ev.clientY - d.pointerStartY) < 3) return
-      const target = resolveClipDrag({ ...d, dx: ev.clientX - d.pointerStartX, pointerY: ev.clientY, snap: !(ev.metaKey || ev.ctrlKey) })
+      const target = resolveClipDrag({ ...d, dx: ev.clientX - d.pointerStartX, pointerY: ev.clientY, snap: snapOn(ev) })
       if (target.kind === 'main') reorderVideoClip(d.clipId, target.trackId, target.index)
       else if (target.kind === 'free') moveFreeClip(d.clipId, target.start, target.trackId)
       else if (target.kind === 'newTrack') moveClipToNewTrack(d.clipId, target.start)
@@ -897,12 +1106,13 @@ export default function Timeline() {
     e.preventDefault()
     selectClip(clip.id)
     setTrim({ clipId: clip.id, edge })
+    beginLinkedDrag()
     const before = useProjectStore.getState().project
     const orig = { start: clip.start, duration: clip.duration }
     const startX = e.clientX
     let started = false
     const edgeTime0 = edge === 'start' ? orig.start : orig.start + orig.duration
-    const targets: number[] = [useProjectStore.getState().playhead]
+    const targets: number[] = [useProjectStore.getState().playhead, ...markerTimes(before)]
     for (const t of before.tracks) for (const c of t.clips) if (c.id !== clip.id) targets.push(c.start, c.start + c.duration)
 
     function onMove(ev: MouseEvent) {
@@ -911,7 +1121,7 @@ export default function Timeline() {
       started = true
       let want = edgeTime0 + dx / pxPerSecond
       let snapTime: number | null = null
-      if (!(ev.metaKey || ev.ctrlKey)) {
+      if (snapOn(ev)) {
         let best = TRIM_SNAP_PX / pxPerSecond
         for (const t of targets) {
           if (Math.abs(t - want) <= best) {
@@ -937,6 +1147,7 @@ export default function Timeline() {
       window.removeEventListener('mouseup', onUp)
       setTrim(null)
       setTrimSnap(null)
+      endLinkedDrag()
       if (started) recordUndoPoint(before)
     }
     window.addEventListener('mousemove', onMove)
@@ -952,12 +1163,14 @@ export default function Timeline() {
     selectClip(clip.id)
     const before = useProjectStore.getState().project
     const startY = e.clientY
-    const v0 = clip.volume
+    const at = useProjectStore.getState().playhead - clip.start
+    const v0 = clipVolumeAt(clip, at)
     setVolumeDrag({ clipId: clip.id })
     function onMove(ev: MouseEvent) {
       // The full clip height spans 0..200%.
       const v = Math.min(2, Math.max(0, v0 - ((ev.clientY - startY) / Math.max(20, clipHeight)) * 2))
-      updateMediaClipProps(clip.id, { volume: Math.round(v * 100) / 100 })
+      // With volume keyframes the whole line moves.
+      updateMediaClipProps(clip.id, offsetVolume(clip as MediaClip, Math.round(v * 100) / 100 - v0))
     }
     function onUp() {
       window.removeEventListener('mousemove', onMove)
@@ -1031,7 +1244,7 @@ export default function Timeline() {
       const top = Math.min(ev.clientY, y0 + bb.top)
       const bottom = Math.max(ev.clientY, y0 + bb.top)
       const hit: string[] = []
-      body!.querySelectorAll<HTMLElement>('.clip[data-clip-id]').forEach((el) => {
+      body!.querySelectorAll<HTMLElement>('.track-row:not(.is-locked) .clip[data-clip-id]').forEach((el) => {
         const r = el.getBoundingClientRect()
         if (r.right > left && r.left < right && r.bottom > top && r.top < bottom) hit.push(el.dataset.clipId!)
       })
@@ -1134,7 +1347,7 @@ export default function Timeline() {
    *  the clips part to open a gap where the dragged clip / bin media will go, and close up behind
    *  a main-track clip being dragged away. */
   function gapShift(clip: Clip, track: Track): number {
-    if (!isMainVideoTrack(project, track.id)) return 0
+    if (!isMagneticTrack(project, track.id)) return 0
     let shift = 0
     if (drag && dragTarget && draggedClip && drag.sourceTrackId === track.id) shift -= mainRemovalShift(track, drag.clipId)(clip)
     if (dragTarget?.kind === 'main' && dragTarget.trackId === track.id && draggedClip) {
@@ -1150,7 +1363,7 @@ export default function Timeline() {
     const isDraggingThis = drag?.clipId === clip.id && dragTarget !== null
     // A main-track clip being dragged leaves its slot (the roll closes up; the ghost shows where
     // it will go). Elsewhere the original stays, dimmed, until the drop.
-    if (isDraggingThis && isMainVideoTrack(project, track.id)) return null
+    if (isDraggingThis && isMagneticTrack(project, track.id)) return null
     // Clips next to a transition are drawn shortened by half of it, so they meet at the cut and
     // the transition block sits over the join (CapCut's look). Time positions are unchanged.
     const left = (clip.start + gapShift(clip, track)) * pxPerSecond + inset.left * pxPerSecond
@@ -1158,7 +1371,7 @@ export default function Timeline() {
 
     const asset = clip.kind === 'media' ? project.assets.find((a) => a.id === clip.assetId) : undefined
     const offline = clip.kind === 'media' && missingAssetIds.includes(clip.assetId)
-    const name = clip.kind === 'text' ? clip.text : asset?.name ?? track.name
+    const name = clip.kind === 'text' ? clip.text : clip.kind === 'effect' ? effectNames(clip) : asset?.name ?? track.name
     const headerLabel = clip.kind === 'text' ? clip.text : `${name}  ${formatTimecode(clip.duration)}`
 
     // The portion of the source this clip shows, as fractions of the full source duration —
@@ -1245,7 +1458,7 @@ export default function Timeline() {
             endFrac={endFrac}
             visibleStart={visibleStart}
             visibleEnd={visibleEnd}
-            gain={clip.kind === 'media' ? clip.volume : 1}
+            gain={clip.kind === 'media' && !clip.volumeKeyframes?.length ? clip.volume : 1}
           />
         )}
         {clip.kind === 'media' && (() => {
@@ -1316,28 +1529,39 @@ export default function Timeline() {
                   Sound fade {fadeDrag.which} {(fadeDrag.which === 'in' ? af.fadeIn : af.fadeOut).toFixed(1)}s
                 </span>
               )}
-              <div
-                className={`volume-line ${volumeDrag?.clipId === clip.id ? 'active' : ''}`}
-                style={{ top: `${(1 - Math.min(2, clip.volume) / 2) * 100}%` }}
-                onMouseDown={(e) => onVolumePointerDown(e, clip, videoWaveHeight)}
-                title={`Volume ${Math.round(clip.volume * 100)}%. Drag up or down.`}
-              >
-                {volumeDrag?.clipId === clip.id && <span className="volume-chip">{Math.round(clip.volume * 100)}%</span>}
-              </div>
+              {clip.volumeKeyframes?.length ? (
+                <VolumeEnvelope clip={clip} insetLeft={inset.left} width={width} pxPerSecond={pxPerSecond} active={volumeDrag?.clipId === clip.id} onLineMouseDown={(e) => onVolumePointerDown(e, clip, videoWaveHeight)} />
+              ) : (
+                <div
+                  className={`volume-line ${volumeDrag?.clipId === clip.id ? 'active' : ''}`}
+                  style={{ top: `${(1 - Math.min(2, clip.volume) / 2) * 100}%` }}
+                  onMouseDown={(e) => onVolumePointerDown(e, clip, videoWaveHeight)}
+                  onDoubleClick={(e) => addVolumeKeyframeAt(e, clip, inset.left, pxPerSecond)}
+                  title={`Volume ${Math.round(clip.volume * 100)}%. Drag up or down, double-click to add a point.`}
+                >
+                  {volumeDrag?.clipId === clip.id && <span className="volume-chip">{Math.round(clip.volume * 100)}%</span>}
+                </div>
+              )}
             </div>
           )
         })()}
-        {track.type === 'audio' && clip.kind === 'media' && (
+        {track.type === 'audio' && clip.kind === 'media' && !!clip.volumeKeyframes?.length && (
+          <VolumeEnvelope clip={clip} insetLeft={inset.left} width={width} pxPerSecond={pxPerSecond} active={volumeDrag?.clipId === clip.id} onLineMouseDown={(e) => onVolumePointerDown(e, clip, (e.currentTarget.closest('.clip')?.clientHeight ?? rowHeight) - 4)} />
+        )}
+        {track.type === 'audio' && clip.kind === 'media' && !clip.volumeKeyframes?.length && (
           <div
             className={`volume-line ${volumeDrag?.clipId === clip.id ? 'active' : ''}`}
             // Middle = 100%, top = 200%, bottom = muted.
             style={{ top: `${(1 - Math.min(2, clip.volume) / 2) * 100}%` }}
             onMouseDown={(e) => onVolumePointerDown(e, clip, (e.currentTarget.parentElement?.clientHeight ?? rowHeight) - 4)}
-            title={`Volume ${Math.round(clip.volume * 100)}%. Drag up or down.`}
+            onDoubleClick={(e) => addVolumeKeyframeAt(e, clip, inset.left, pxPerSecond)}
+            title={`Volume ${Math.round(clip.volume * 100)}%. Drag up or down, double-click to add a point.`}
           >
             {volumeDrag?.clipId === clip.id && <span className="volume-chip">{Math.round(clip.volume * 100)}%</span>}
           </div>
         )}
+        {track.type !== 'audio' && <KeyframeMarkers clip={clip} kind="transform" insetLeft={inset.left} width={width} pxPerSecond={pxPerSecond} />}
+        {track.type === 'video' && !hasWaveform && <KeyframeMarkers clip={clip} kind="volume" insetLeft={inset.left} width={width} pxPerSecond={pxPerSecond} />}
         <div className="trim-handle left" style={{ width: Math.min(TRIM_HANDLE_PX, width / 3) }} onMouseDown={(e) => onTrimPointerDown(e, clip, 'start')} />
         <div className="trim-handle right" style={{ width: Math.min(TRIM_HANDLE_PX, width / 3) }} onMouseDown={(e) => onTrimPointerDown(e, clip, 'end')} />
       </div>
@@ -1345,26 +1569,139 @@ export default function Timeline() {
   }
 
   // Adaptive ruler ticks. Pick the smallest "nice" step (in seconds) that keeps tick labels at
-  // least MIN_TICK_PX apart at the current zoom, choosing from a ladder that runs from sub-second
-  // all the way up to whole minutes.
-  const MIN_TICK_PX = 64
-  const STEP_LADDER = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
-  const tickStep = STEP_LADDER.find((step) => step * pxPerSecond >= MIN_TICK_PX) ?? STEP_LADDER[STEP_LADDER.length - 1]
-  // Minor subdivisions between labeled (major) ticks — classic ruler look: a few short unlabeled
-  // marks per labeled interval. Kept to a count that divides the step evenly where possible.
-  const MINOR_PER_MAJOR = tickStep % 5 === 0 ? 5 : tickStep % 4 === 0 ? 4 : tickStep % 2 === 0 ? 2 : tickStep % 3 === 0 ? 3 : 1
-  const minorStep = tickStep / MINOR_PER_MAJOR
+  // least MIN_TICK_PX apart at the current zoom, with short unlabeled marks subdividing it. Each
+  // entry is [labeled step, minor marks per step], the count chosen so minors land on round times.
+  const MIN_TICK_PX = 80
+  const STEP_LADDER: [number, number][] = [
+    [1, 10], [2, 10], [5, 10], [10, 10], [15, 5], [30, 10], [60, 6], [120, 8], [300, 10], [600, 10], [900, 5], [1800, 6], [3600, 6]
+  ]
+  const [tickStep, minorPerMajor] = STEP_LADDER.find(([step]) => step * pxPerSecond >= MIN_TICK_PX) ?? STEP_LADDER[STEP_LADDER.length - 1]
+  const minorStep = tickStep / minorPerMajor
+  // The marks run the full width of the timeline, past the end of the project, like CapCut. Only
+  // the ones on screen (plus a label's width either side) are rendered, so any zoom stays cheap.
+  const RULER_OVERSCAN_PX = 200
+  const rulerWidth = totalWidth - LABEL_WIDTH
+  const minorPx = minorStep * pxPerSecond
+  const firstMark = Math.max(0, Math.floor((scrollLeft - RULER_OVERSCAN_PX) / minorPx))
+  const lastMark = Math.floor(Math.min(rulerWidth, scrollLeft + wrapWidth + RULER_OVERSCAN_PX) / minorPx)
   const marks: { t: number; major: boolean }[] = []
-  for (let s = 0; s <= duration + tickStep; s += minorStep) {
-    // A mark is "major" (labeled, taller) when it lands on a multiple of the major step.
-    const major = Math.abs((s / tickStep) - Math.round(s / tickStep)) < 1e-6
-    marks.push({ t: Math.round(s * 1000) / 1000, major })
+  for (let i = firstMark; i <= lastMark; i++) {
+    marks.push({ t: Math.round(i * minorStep * 1000) / 1000, major: i % minorPerMajor === 0 })
   }
 
   /** Ruler tick label — always zero-padded MM:SS, matching the position/duration readout. */
   function tickLabel(seconds: number): string {
     return formatMMSS(seconds)
   }
+
+  const mainRow = Math.max(0, rowTracks.findIndex((t) => isMainVideoTrack(project, t.id)))
+  // While the timeline is empty, the space around the drop area takes drops too.
+  const emptyTrack = isEmpty ? rowTracks[mainRow] : undefined
+  const emptyDrop = emptyTrack && {
+    onDragOver: (e: React.DragEvent) => onLaneDragOver(e, emptyTrack),
+    onDragLeave: onLaneDragLeave,
+    onDrop: (e: React.DragEvent) => void onLaneDrop(e, emptyTrack)
+  }
+
+  // The space above the rows takes effects, as a layer over everything (rows handle their own).
+  const aboveRows = (e: React.DragEvent) => isFxDrag(e.dataTransfer) && !(e.target as HTMLElement).closest('.track-row')
+  const aboveDrop = emptyDrop || {
+    onDragOver: (e: React.DragEvent) => aboveRows(e) && onFxDragOver(e, null),
+    onDragLeave: onLaneDragLeave,
+    onDrop: (e: React.DragEvent) => aboveRows(e) && onFxDrop(e, null)
+  }
+
+  const renderRow = (track: Track) => (
+      <div
+        className={`track-row th-${trackHeightMode} ${track.locked ? 'is-locked' : ''} ${track.hidden ? 'is-hidden' : ''} ${track.muted ? 'is-muted' : ''} ${dropTrackId === track.id ? 'drop-active' : ''} ${fxDrop?.trackId === track.id && fxDrop.resolution.kind === 'reject' ? 'drop-reject' : ''}`}
+        key={track.id}
+        // Text/caption and effect rows are thin strips like CapCut's; media rows use the density setting.
+        style={{ height: track.type === 'text' || track.type === 'effect' ? Math.min(rowHeight, TEXT_ROW_HEIGHT) : rowHeight }}
+        onDragOver={(e) => onLaneDragOver(e, track)}
+        onDragLeave={onLaneDragLeave}
+        onDrop={(e) => void onLaneDrop(e, track)}
+      >
+        <TrackHeader track={track} />
+        <div
+          className="track-lane"
+          ref={(el) => {
+            if (el) trackRowRefs.current.set(track.id, el)
+          }}
+          style={{ width: totalWidth - LABEL_WIDTH }}
+          onMouseDown={onLanePointerDown}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setCtxMenu({ x: e.clientX, y: e.clientY, clipId: null })
+          }}
+        >
+          {isEmpty && (
+            <div className={`empty-drop ${mediaGhost || dropTrackId ? 'over' : ''}`} style={{ width: Math.max(0, wrapWidth - LABEL_WIDTH - 16) }}>
+              {!(mediaGhost && mediaGhost.trackId === track.id) && (
+                <>
+                  {IconFilm}
+                  <span>Drag media here and start creating</span>
+                </>
+              )}
+            </div>
+          )}
+          {(() => {
+            const insets = clipDrawInsets(track)
+            return track.clips.map((clip) => renderClip(clip, track, insets.get(clip.id)))
+          })()}
+          {transitionBlocks(track).map(renderTransitionBlock)}
+          {fxDrop?.trackId === track.id && fxDrop.resolution.kind === 'transition' && (() => {
+            // CapCut's transition follow item: a rounded block as long as the transition,
+            // centred on the cut, with a 16×12 icon shown only when it fits.
+            const width = Math.max(fxDrop.resolution.duration * pxPerSecond, 6)
+            return (
+              <div className="cut-drop-marker" style={{ left: fxDrop.resolution.cutTime * pxPerSecond - width / 2, width }}>
+                {width >= 16 && (
+                  <svg className="cut-drop-icon" viewBox="0 0 16 12" width="16" height="12" aria-hidden>
+                    <path d="M1 3h10l-3-2.5M15 9H5l3 2.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+                <span className="cut-drop-chip">
+                  {payloadLabel(fxDrop.payload)} · {fxDrop.resolution.duration.toFixed(1)}s
+                </span>
+              </div>
+            )
+          })()}
+          {dragTarget && draggedClip && (dragTarget.kind === 'main' || dragTarget.kind === 'free') && dragTarget.trackId === track.id && (
+            <div
+              className={`drop-ghost ${track.type === 'audio' ? 'audio' : 'video'}`}
+              style={{ left: (dragTarget.kind === 'main' ? dragTarget.gapStart : dragTarget.start) * pxPerSecond, width: Math.max(draggedClip.duration * pxPerSecond, 4) }}
+            >
+              <div className="drop-ghost-chips">
+                <span className="drop-ghost-chip">{formatTimecode(dragTarget.kind === 'main' ? dragTarget.gapStart : dragTarget.start)}</span>
+              </div>
+            </div>
+          )}
+          {mediaGhost?.trackId === track.id && !mediaGhost.newTrack && (
+            <div
+              className={`drop-ghost ${mediaGhost.kind}`}
+              style={{ left: mediaGhost.start * pxPerSecond, width: Math.max(mediaGhost.duration * pxPerSecond, 4) }}
+            >
+              <div className="drop-ghost-chips">
+                <span className="drop-ghost-chip">{mediaGhost.name}</span>
+                <span className="drop-ghost-chip">{formatTimecode(mediaGhost.duration)}</span>
+              </div>
+            </div>
+          )}
+          {fxDrop?.resolution.kind === 'layer' && fxDrop.resolution.trackId === track.id && (
+            <div className="drop-ghost effect" style={{ left: fxDrop.resolution.start * pxPerSecond, width: Math.max(fxDrop.resolution.duration * pxPerSecond, 4) }}>
+              <div className="drop-ghost-chips">
+                <span className="drop-ghost-chip">{payloadLabel(fxDrop.payload)}</span>
+              </div>
+            </div>
+          )}
+          {fxDrop?.trackId === track.id && fxDrop.resolution.kind === 'reject' && (
+            <div className="drop-reject-chip" style={{ left: Math.max(0, fxDrop.laneX) }}>
+              {fxDrop.resolution.reason}
+            </div>
+          )}
+        </div>
+      </div>
+  )
 
   return (
     <div className="timeline-wrap">
@@ -1377,13 +1714,23 @@ export default function Timeline() {
           <ToolButton icon={IconSplit} label="Split" shortcut="⌘B" disabled={!selectedClipId} onClick={splitClipAtPlayhead} />
           <ToolButton icon={IconDelete} label="Delete" shortcut="⌫" disabled={!selectedClipId} onClick={deleteSelection} />
           <span className="tl-sep" />
-          <ToolButton icon={IconMirror} label="Mirror" shortcut="⌘M" disabled={!selectedClipId} onClick={() => selectedClipId && toggleClipFlipH(selectedClipId)} />
-          <ToolButton icon={IconRotate} label="Flip" shortcut="⌘⇧F" disabled={!selectedClipId} onClick={() => selectedClipId && rotateClip(selectedClipId, 90)} />
+          <ToolButton icon={IconMirror} label="Mirror" shortcut="⌘M" disabled={!canTransform} onClick={() => selectedClipId && toggleClipFlipH(selectedClipId)} />
+          <ToolButton icon={IconRotate} label="Flip" shortcut="⌘⇧F" disabled={!canTransform} onClick={() => selectedClipId && rotateClip(selectedClipId, 90)} />
+          <ToolButton icon={IconFreeze} label="Freeze frame" shortcut={keys('⇧F')} disabled={!canFreeze} onClick={() => selectedClipId && insertFreezeFrame(selectedClipId)} />
+          <ToolButton icon={IconSplitScreen} label="Split screen (select two clips)" disabled={!canSplit} onClick={splitScreen} />
           <span className="tl-sep" />
           <ToolButton icon={IconAddVideo} label="Add video track" onClick={() => addTrack('video')} />
           <ToolButton icon={IconAddAudio} label="Add audio track" onClick={() => addTrack('audio')} />
+          <VoiceoverButton />
         </div>
         <span className="tl-spacer" />
+        <div className="tl-tools">
+          <ToolButton icon={IconMagnet} label="Main track magnet" shortcut="P" active={magnet} onClick={() => setMainMagnet(!magnet)} />
+          <ToolButton icon={IconSnap} label="Auto snapping" shortcut="N" active={snapping} onClick={() => setSnapping(!snapping)} />
+          <ToolButton icon={IconLink} label="Linkage" shortcut={keys('⌘L')} active={linkage} onClick={() => setLinkage(!linkage)} />
+          <span className="tl-sep" />
+          <ToolButton icon={IconZoomFit} label="Zoom to fit" shortcut={keys('⇧Z')} onClick={zoomToFit} />
+        </div>
         <span style={{ color: 'var(--text-dim)' }}>Zoom</span>
         <Slider className="tl-zoom" min={minPxPerSecond} max={maxPxPerSecond} value={pxPerSecond} onChange={(v) => setZoom(Math.max(minPxPerSecond, v))} />
         <span className="tl-sep" />
@@ -1421,92 +1768,36 @@ export default function Timeline() {
               {major && <span className="ruler-label">{tickLabel(t)}</span>}
             </div>
           ))}
+          <TimelineMarkers pxPerSecond={pxPerSecond} offset={LABEL_WIDTH} viewStart={scrollLeft} viewEnd={scrollLeft + wrapWidth} />
         </div>
-        {rowTracks.map((track) => (
-          <div
-            className={`track-row th-${trackHeightMode} ${dropTrackId === track.id ? 'drop-active' : ''} ${fxDrop?.trackId === track.id && fxDrop.resolution.kind === 'reject' ? 'drop-reject' : ''}`}
-            key={track.id}
-            // Text/caption rows are thin strips like CapCut's; media rows use the density setting.
-            style={{ height: track.type === 'text' ? Math.min(rowHeight, TEXT_ROW_HEIGHT) : rowHeight }}
-            onDragOver={(e) => onLaneDragOver(e, track)}
-            onDragLeave={onLaneDragLeave}
-            onDrop={(e) => void onLaneDrop(e, track)}
-          >
-            <div className="track-label">{track.name}</div>
-            <div
-              className="track-lane"
-              ref={(el) => {
-                if (el) trackRowRefs.current.set(track.id, el)
-              }}
-              style={{ width: totalWidth - LABEL_WIDTH }}
-              onMouseDown={onLanePointerDown}
-              onContextMenu={(e) => {
-                e.preventDefault()
-                setCtxMenu({ x: e.clientX, y: e.clientY, clipId: null })
-              }}
-            >
-              {(() => {
-                const insets = clipDrawInsets(track)
-                return track.clips.map((clip) => renderClip(clip, track, insets.get(clip.id)))
-              })()}
-              {transitionBlocks(track).map(renderTransitionBlock)}
-              {fxDrop?.trackId === track.id && fxDrop.resolution.kind === 'transition' && (() => {
-                // CapCut's transition follow item: a rounded block as long as the transition,
-                // centred on the cut, with a 16×12 icon shown only when it fits.
-                const width = Math.max(fxDrop.resolution.duration * pxPerSecond, 6)
-                return (
-                  <div className="cut-drop-marker" style={{ left: fxDrop.resolution.cutTime * pxPerSecond - width / 2, width }}>
-                    {width >= 16 && (
-                      <svg className="cut-drop-icon" viewBox="0 0 16 12" width="16" height="12" aria-hidden>
-                        <path d="M1 3h10l-3-2.5M15 9H5l3 2.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    )}
-                    <span className="cut-drop-chip">
-                      {payloadLabel(fxDrop.payload)} · {fxDrop.resolution.duration.toFixed(1)}s
-                    </span>
-                  </div>
-                )
-              })()}
-              {dragTarget && draggedClip && (dragTarget.kind === 'main' || dragTarget.kind === 'free') && dragTarget.trackId === track.id && (
-                <div
-                  className={`drop-ghost ${track.type === 'audio' ? 'audio' : 'video'}`}
-                  style={{ left: (dragTarget.kind === 'main' ? dragTarget.gapStart : dragTarget.start) * pxPerSecond, width: Math.max(draggedClip.duration * pxPerSecond, 4) }}
-                >
-                  <div className="drop-ghost-chips">
-                    <span className="drop-ghost-chip">{formatTimecode(dragTarget.kind === 'main' ? dragTarget.gapStart : dragTarget.start)}</span>
-                  </div>
-                </div>
-              )}
-              {mediaGhost?.trackId === track.id && !mediaGhost.newTrack && (
-                <div
-                  className={`drop-ghost ${mediaGhost.kind}`}
-                  style={{ left: mediaGhost.start * pxPerSecond, width: Math.max(mediaGhost.duration * pxPerSecond, 4) }}
-                >
-                  <div className="drop-ghost-chips">
-                    <span className="drop-ghost-chip">{mediaGhost.name}</span>
-                    <span className="drop-ghost-chip">{formatTimecode(mediaGhost.duration)}</span>
-                  </div>
-                </div>
-              )}
-              {fxDrop?.trackId === track.id && fxDrop.resolution.kind === 'reject' && (
-                <div className="drop-reject-chip" style={{ left: Math.max(0, fxDrop.laneX) }}>
-                  {fxDrop.resolution.reason}
-                </div>
-              )}
-            </div>
+        {/* Equal space above and below puts the main track in the vertical middle. The label
+            columns carry the header strip through that space. */}
+        <div className="track-group above" {...aboveDrop}>
+          <div className="track-filler" aria-hidden>
+            <div className="track-label" />
           </div>
-        ))}
+          {rowTracks.slice(0, mainRow).map(renderRow)}
+        </div>
+        {rowTracks.slice(mainRow, mainRow + 1).map(renderRow)}
+        <div className="track-group" {...emptyDrop}>
+          {rowTracks.slice(mainRow + 1).map(renderRow)}
+          <div className="track-filler" aria-hidden>
+            <div className="track-label" />
+          </div>
+        </div>
         {dragTarget && (dragTarget.kind === 'free' || dragTarget.kind === 'newTrack') && dragTarget.snapTime != null && (
           <div className="drop-snap-line" style={{ left: LABEL_WIDTH + dragTarget.snapTime * pxPerSecond }} />
         )}
         {trimSnap != null && <div className="drop-snap-line" style={{ left: LABEL_WIDTH + trimSnap * pxPerSecond }} />}
         {(() => {
           // "New track" ghost: a video landing on top of another video (or on a text row) gets its
-          // own overlay track, drawn as an insertion line above the topmost video row.
-          const ghostStart = dragTarget?.kind === 'newTrack' ? dragTarget.start : mediaGhost?.newTrack ? mediaGhost.start : null
-          const ghostDur = dragTarget?.kind === 'newTrack' ? draggedClip?.duration ?? 0 : mediaGhost?.newTrack ? mediaGhost.duration : 0
+          // own overlay track, drawn as an insertion line above the topmost video row. A new effect
+          // layer shows the same way.
+          const layer = fxDrop?.resolution.kind === 'layer' && !fxDrop.resolution.trackId ? fxDrop.resolution : null
+          const ghostStart = dragTarget?.kind === 'newTrack' ? dragTarget.start : mediaGhost?.newTrack ? mediaGhost.start : layer ? layer.start : null
+          const ghostDur = dragTarget?.kind === 'newTrack' ? draggedClip?.duration ?? 0 : mediaGhost?.newTrack ? mediaGhost.duration : layer?.duration ?? 0
           if (ghostStart == null) return null
-          const topVideo = rowTracks.find((t) => t.type === 'video')
+          const topVideo = rowTracks.find((t) => t.type === 'video' || t.type === 'effect')
           const lane = topVideo ? trackRowRefs.current.get(topVideo.id) : undefined
           const body = bodyRef.current
           if (!lane || !body) return null
@@ -1514,7 +1805,7 @@ export default function Timeline() {
           return (
             <div className="new-track-ghost" style={{ top: y - 2 }}>
               <div className="new-track-ghost-clip" style={{ left: LABEL_WIDTH + ghostStart * pxPerSecond, width: Math.max(ghostDur * pxPerSecond, 4) }}>
-                <span className="drop-ghost-chip">New track</span>
+                <span className="drop-ghost-chip">{layer && fxDrop ? `${payloadLabel(fxDrop.payload)} over everything below` : 'New track'}</span>
               </div>
             </div>
           )
@@ -1536,7 +1827,7 @@ export default function Timeline() {
               }}
             >
               <div className="clip-header">
-                <span className="clip-title">{draggedClip.kind === 'text' ? draggedClip.text : a?.name ?? ''}</span>
+                <span className="clip-title">{draggedClip.kind === 'text' ? draggedClip.text : draggedClip.kind === 'effect' ? effectNames(draggedClip) : a?.name ?? ''}</span>
               </div>
             </div>
           )

@@ -1,41 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
-import { buildLut, FILTER_CATALOG, FILTER_CATEGORIES, LUT_SIZE, type FilterDef } from '@shared/filters'
+import { buildLut, FILTER_CATALOG, FILTER_CATEGORIES, GLOW_SIGMA, halftoneMask, LUT_SIZE, type FilterDef } from '@shared/filters'
 import type { Clip, MediaAsset } from '@shared/types'
 import { useProjectStore } from '../state/projectStore'
+import { drawStockCover, stockReady } from '../stockImages'
 
 const TILE_W = 120
 const TILE_H = 120
 
-/** A stand-in photo for tiles when no clip is selected: sky, sun, foliage, skin and shadow. */
-function sampleScene(): HTMLCanvasElement {
+/** The stock portrait as a tile-sized canvas: the tiles' picture when no clip is selected. */
+export async function stockTile(w = TILE_W, h = TILE_H): Promise<HTMLCanvasElement> {
+  await stockReady('portrait')
   const c = document.createElement('canvas')
-  c.width = TILE_W
-  c.height = TILE_H
-  const g = c.getContext('2d')!
-  const sky = g.createLinearGradient(0, 0, 0, TILE_H * 0.6)
-  sky.addColorStop(0, '#5f8fc7')
-  sky.addColorStop(1, '#e8c39a')
-  g.fillStyle = sky
-  g.fillRect(0, 0, TILE_W, TILE_H)
-  g.fillStyle = '#fff1cf'
-  g.beginPath()
-  g.arc(TILE_W * 0.72, TILE_H * 0.32, 11, 0, Math.PI * 2)
-  g.fill()
-  g.fillStyle = '#4f7d3a'
-  g.fillRect(0, TILE_H * 0.6, TILE_W, TILE_H * 0.4)
-  g.fillStyle = '#2b3d22'
-  g.fillRect(0, TILE_H * 0.86, TILE_W, TILE_H * 0.14)
-  g.fillStyle = '#d9a27f'
-  g.beginPath()
-  g.ellipse(TILE_W * 0.3, TILE_H * 0.55, 13, 16, 0, 0, Math.PI * 2)
-  g.fill()
-  g.fillStyle = '#3a2a22'
-  g.fillRect(TILE_W * 0.3 - 15, TILE_H * 0.64, 30, 30)
+  c.width = w
+  c.height = h
+  drawStockCover(c.getContext('2d')!, 'portrait', 0, 0, w, h)
   return c
 }
 
 /** Trilinear lookup into a buildLut() table (the CPU twin of the preview's GPU pass). */
-function applyLut(data: Uint8ClampedArray, lut: Float32Array) {
+export function applyLut(data: Uint8ClampedArray, lut: Float32Array) {
   const n = LUT_SIZE - 1
   const at = (r: number, g: number, b: number, ch: number) => lut[((b * LUT_SIZE + g) * LUT_SIZE + r) * 3 + ch]
   for (let i = 0; i < data.length; i += 4) {
@@ -59,15 +42,15 @@ function applyLut(data: Uint8ClampedArray, lut: Float32Array) {
 }
 
 /** The tile's source picture: the middle frame of the selected clip's cover sprite, if any. */
-function useTileSource(asset: MediaAsset | undefined): HTMLCanvasElement | null {
+export function useTileSource(asset: MediaAsset | undefined): HTMLCanvasElement | null {
   const [src, setSrc] = useState<HTMLCanvasElement | null>(null)
   const cover = asset?.cover
   useEffect(() => {
-    if (!cover) {
-      setSrc(sampleScene())
-      return
-    }
     let cancelled = false
+    if (!cover) {
+      void stockTile().then((c) => !cancelled && setSrc(c))
+      return () => void (cancelled = true)
+    }
     const img = new Image()
     img.crossOrigin = 'anonymous'
     img.onload = () => {
@@ -83,7 +66,7 @@ function useTileSource(asset: MediaAsset | undefined): HTMLCanvasElement | null 
       c.getContext('2d')!.drawImage(img, sx, 0, fw, fh, (TILE_W - fw * k) / 2, (TILE_H - fh * k) / 2, fw * k, fh * k)
       setSrc(c)
     }
-    img.onerror = () => !cancelled && setSrc(sampleScene())
+    img.onerror = () => void stockTile().then((c) => !cancelled && setSrc(c))
     img.src = window.api.fileUrl(cover.path)
     return () => void (cancelled = true)
   }, [cover?.path, cover?.frames]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -94,19 +77,36 @@ function FilterTile({ def, source, selected, onPick }: { def: FilterDef | null; 
   const ref = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => {
     const c = ref.current
-    if (!c || !source) return
+    if (!c || !source || !def) return
     const g = c.getContext('2d')!
     g.drawImage(source, 0, 0)
-    if (!def) return
+    if (def.glow) {
+      g.save()
+      g.globalCompositeOperation = 'screen'
+      g.globalAlpha = def.glow
+      g.filter = `blur(${TILE_H * GLOW_SIGMA}px)`
+      g.drawImage(source, 0, 0)
+      g.restore()
+    }
     const img = g.getImageData(0, 0, TILE_W, TILE_H)
     applyLut(img.data, buildLut(def, def.defaultIntensity < 0.5 ? 0.6 : 1))
+    if (def.halftone) {
+      // Bigger dots than on a clip, or they'd vanish at this size.
+      const d = img.data
+      for (let i = 0; i < d.length; i += 4) {
+        const p = i / 4
+        const m = halftoneMask((0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255, (p % TILE_W) / 5, Math.floor(p / TILE_W) / 5)
+        for (let ch = 0; ch < 3; ch++) d[i + ch] *= m
+      }
+    }
     g.putImageData(img, 0, 0)
   }, [def, source])
   return (
     <button className={`filter-tile ${selected ? 'selected' : ''}`} onClick={onPick} title={def ? def.label : 'None'}>
       <span className="filter-tile-stage">
-        <canvas ref={ref} width={TILE_W} height={TILE_H} />
-        {!def && (
+        {def ? (
+          <canvas ref={ref} width={TILE_W} height={TILE_H} />
+        ) : (
           <svg className="filter-none-icon" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
             <circle cx="11" cy="11" r="8" fill="none" stroke="currentColor" strokeWidth="1.5" />
             <path d="M5.5 16.5l11-11" stroke="currentColor" strokeWidth="1.5" />

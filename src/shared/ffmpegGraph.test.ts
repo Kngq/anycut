@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { atempoFactors, buildFfmpegPlan, piecewiseLinearExpr } from './ffmpegGraph'
-import { createEffect, defaultTransform, type ClipTransform, type MediaClip, type Project, type TransitionType } from './types'
+import { createEffect, createEmptyProject, defaultTransform, interpolateTransform, type ClipTransform, type MediaClip, type Project, type TransitionType } from './types'
 
 /** Minimal single-video-track project with two clips, so transitions (which need a preceding
  *  clip) and effects can both be exercised through the real plan builder. */
@@ -154,6 +154,39 @@ describe('piecewiseLinearExpr', () => {
     expect(evalExpr(expr, 1)).toBeCloseTo(5)
     expect(evalExpr(expr, 3)).toBeCloseTo(5)
     expect(evalExpr(expr, 2)).toBeCloseTo(10)
+  })
+
+  it('writes eased spans, also from before the clip start, as interpolateTransform plays them', () => {
+    const easings = ['easeIn', 'easeOut', 'easeInOut', 'hold', 'linear'] as const
+    const kfs = easings.map((easing, i) => ({ time: i * 1.5 - 1, x: [0.1, 0.8, 0.8, 0.2, 0.5][i], y: 0, scale: 1, opacity: 1, easing }))
+    const expr = piecewiseLinearExpr(kfs.map((k) => ({ time: k.time, value: k.x, easing: k.easing })), 'T')
+    for (let t = 0; t < 6; t += 0.07) expect(evalExpr(expr, t)).toBeCloseTo(interpolateTransform({ ...defaultTransform(), keyframes: kfs }, t).x, 9)
+  })
+})
+
+describe('keyframed plans', () => {
+  const plan = (patch: Partial<MediaClip>) => {
+    const project = createEmptyProject('p')
+    project.assets = [{ id: 'a', path: '/a.mp4', kind: 'video', name: 'a', duration: 4, width: 320, height: 240, hasAudio: true }]
+    const track = project.tracks[0]
+    track.clips = [{ id: 'c', kind: 'media', trackId: track.id, start: 0, duration: 4, assetId: 'a', trimIn: 0, trimOut: 4, volume: 1, muted: false, speed: 1, reversed: false, frozen: false, transform: defaultTransform(), ...patch } as MediaClip]
+    return buildFfmpegPlan(project).filterComplex
+  }
+  const kf = (time: number, extra: object = {}) => ({ time, x: 0.5, y: 0.5, scale: 1, opacity: 1, ...extra })
+
+  it('one keyframe alone renders as the static transform it holds', () => {
+    expect(plan({ transform: { ...defaultTransform(), x: 0.1, keyframes: [kf(1, { scale: 2, rotation: 90 })] } })).toBe(plan({ transform: { ...defaultTransform(), scale: 2, rotation: 90 } }))
+    expect(plan({ volumeKeyframes: [{ time: 1, volume: 0.3 }] })).toBe(plan({ volume: 0.3 }))
+  })
+
+  it('a constant keyframed rotation adds no per-frame rotate', () => {
+    const at = (r?: number) => plan({ transform: { ...defaultTransform(), keyframes: [kf(0, { rotation: r }), kf(2, { scale: 2, rotation: r })] } })
+    expect(at(0)).toBe(at(undefined))
+    expect(at(0)).not.toContain('rotate=')
+  })
+
+  it('dims the main track over the whole fade and after it', () => {
+    expect(plan({ transform: { ...defaultTransform(), keyframes: [kf(0), kf(2, { opacity: 0 })] } })).toContain("enable='between(t,0.000,4.000)'")
   })
 })
 

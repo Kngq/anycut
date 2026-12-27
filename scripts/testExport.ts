@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process'
+import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import ffmpegPath from 'ffmpeg-static'
 import { buildFfmpegPlan, planToFfmpegArgs } from '../src/shared/ffmpegGraph'
 import { createEmptyProject, defaultTransform, type MediaAsset, type MediaClip, type Clip } from '../src/shared/types'
 
-const WORKDIR = process.env.ANYCUT_TEST_DIR || '/private/tmp/claude-501/-Users-kng-projects-anycut/371b1583-5078-4296-a572-064ebb316fe7/scratchpad/export-test'
+const WORKDIR = process.env.ANYCUT_TEST_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'anycut-export-'))
 fs.mkdirSync(WORKDIR, { recursive: true })
 
 function run(args: string[], label: string) {
@@ -91,8 +92,17 @@ const textClip: Clip = {
 }
 textTrack.clips = [textClip]
 
+// ---- The app draws text itself and hands ffmpeg a PNG sequence (renderer/export/textOverlay.ts),
+// ---- so the test does the same: a yellow block stands in for the text while its clip is on.
+// ---- (ffmpeg's own drawtext isn't used by the app, and the Linux ffmpeg-static lacks it.)
+const textFrames = path.join(WORKDIR, 'text-%06d.png')
+run(
+  ['-y', '-f', 'lavfi', '-i', 'color=c=black:size=480x854:rate=30:duration=3', '-vf', "format=rgba,geq=r=255:g=255:b=0:a='255*between(X,120,360)*between(Y,60,110)*between(T,0.5,2.499)'", '-start_number', '0', textFrames],
+  'generate text frames'
+)
+
 // ---- Build + run the real export plan ----
-const plan = buildFfmpegPlan(project)
+const plan = buildFfmpegPlan(project, { textOverlay: { pattern: textFrames, fps: 30 } })
 console.log('\nfilter_complex:\n', plan.filterComplex)
 
 const outputPath = path.join(WORKDIR, 'output.mp4')
@@ -129,5 +139,11 @@ const aboveLogo = samplePixel(outputPath, 280, 20, 1.5) // same x, well above th
 console.log(`\nlogo overlay pixel check: within band ${withinLogo} (expect red), above band ${aboveLogo} (expect NOT red)`)
 if (!isRed(withinLogo)) throw new Error(`expected red logo pixel at (280,400) during its visible window, got ${withinLogo}`)
 if (isRed(aboveLogo)) throw new Error(`expected clip1's own content (not the logo) at (280,20) — overlay is stretching to fill the canvas again`)
+
+// ---- The text layer shows only while its clip is on (0.5 s to 2.5 s), over the footage. ----
+const isYellow = (rgb: [number, number, number]) => rgb[0] > 180 && rgb[1] > 180 && rgb[2] < 80
+const textAt = [0.2, 1.5, 4].map((t) => samplePixel(outputPath, 240, 85, t))
+console.log(`text layer: before ${textAt[0]}, during ${textAt[1]}, after ${textAt[2]} (expect only the middle one yellow)`)
+if (isYellow(textAt[0]) || !isYellow(textAt[1]) || isYellow(textAt[2])) throw new Error(`text layer shows at the wrong time: ${textAt.join(' | ')}`)
 
 console.log('PASS')

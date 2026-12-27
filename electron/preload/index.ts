@@ -25,6 +25,7 @@ function toFileUrl(filePath: string): string {
 
 const api: AnycutApi = {
   openMediaDialog: () => ipcRenderer.invoke('media:openDialog'),
+  openLutDialog: () => ipcRenderer.invoke('lut:openDialog'),
   probeMedia: (path) => ipcRenderer.invoke('media:probe', path),
   ensurePreviewProxy: (path, videoCodec, audioCodec) => ipcRenderer.invoke('media:ensureProxy', path, videoCodec, audioCodec),
   generateThumbnails: (path, duration) => ipcRenderer.invoke('media:thumbnails', path, duration),
@@ -37,6 +38,8 @@ const api: AnycutApi = {
     ipcRenderer.on('caption:progress', listener)
     return () => ipcRenderer.removeListener('caption:progress', listener)
   },
+  openSubtitleFile: () => ipcRenderer.invoke('subtitles:open'),
+  saveSubtitleFile: (defaultName, format, content) => ipcRenderer.invoke('subtitles:save', defaultName, format, content),
   trackRegion: (req) => ipcRenderer.invoke('tracking:run', req),
   cancelTracking: () => ipcRenderer.invoke('tracking:cancel'),
   onTrackingProgress: (cb) => {
@@ -46,11 +49,23 @@ const api: AnycutApi = {
   },
   backgroundStatus: () => ipcRenderer.invoke('background:status'),
   downloadBackgroundModel: (model) => ipcRenderer.invoke('background:download', model),
+  popCutout: (path, time, color) => ipcRenderer.invoke('background:popCutout', path, time, color),
   removeBackground: (path, model) => ipcRenderer.invoke('background:remove', path, model),
   onBackgroundProgress: (cb) => {
     const listener = (_e: unknown, ratio: number) => cb(ratio)
     ipcRenderer.on('background:progress', listener)
     return () => ipcRenderer.removeListener('background:progress', listener)
+  },
+  subjectStatus: () => ipcRenderer.invoke('subject:status'),
+  downloadSubjectModel: () => ipcRenderer.invoke('subject:download'),
+  pickSubject: (path, time, clicks) => ipcRenderer.invoke('subject:pick', path, time, clicks),
+  endSubjectPick: () => ipcRenderer.invoke('subject:endPick'),
+  cutOutSubject: (path, cutout) => ipcRenderer.invoke('subject:cutOut', path, cutout),
+  cancelSubject: () => ipcRenderer.invoke('subject:cancel'),
+  onSubjectProgress: (cb) => {
+    const listener = (_e: unknown, ratio: number) => cb(ratio)
+    ipcRenderer.on('subject:progress', listener)
+    return () => ipcRenderer.removeListener('subject:progress', listener)
   },
   motionBlur: (path, settings) => ipcRenderer.invoke('motionBlur:run', path, settings),
   cancelMotionBlur: () => ipcRenderer.invoke('motionBlur:cancel'),
@@ -58,6 +73,24 @@ const api: AnycutApi = {
     const listener = (_e: unknown, ratio: number) => cb(ratio)
     ipcRenderer.on('motionBlur:progress', listener)
     return () => ipcRenderer.removeListener('motionBlur:progress', listener)
+  },
+  cleanAudio: (jobId, path, settings) => ipcRenderer.invoke('audio:clean', jobId, path, settings),
+  cancelCleanAudio: (jobId) => ipcRenderer.invoke('audio:cancelClean', jobId),
+  onCleanAudioProgress: (cb) => {
+    const listener = (_e: unknown, jobId: string, ratio: number) => cb(jobId, ratio)
+    ipcRenderer.on('audio:cleanProgress', listener)
+    return () => ipcRenderer.removeListener('audio:cleanProgress', listener)
+  },
+  detectBeats: (path, start, end) => ipcRenderer.invoke('audio:beats', path, start, end),
+  microphoneAccess: () => ipcRenderer.invoke('voiceover:access'),
+  saveVoiceover: (data) => ipcRenderer.invoke('voiceover:save', data),
+  stabilizeSupport: () => ipcRenderer.invoke('stabilize:support'),
+  stabilize: (path, level) => ipcRenderer.invoke('stabilize:run', path, level),
+  cancelStabilize: () => ipcRenderer.invoke('stabilize:cancel'),
+  onStabilizeProgress: (cb) => {
+    const listener = (_e: unknown, ratio: number) => cb(ratio)
+    ipcRenderer.on('stabilize:progress', listener)
+    return () => ipcRenderer.removeListener('stabilize:progress', listener)
   },
   saveProjectDialog: (defaultName) => ipcRenderer.invoke('project:saveDialog', defaultName),
   openProjectDialog: () => ipcRenderer.invoke('project:openDialog'),
@@ -70,9 +103,14 @@ const api: AnycutApi = {
   cleanCache: (maxAgeDays, recentProjectPaths, openAssetPaths) => ipcRenderer.invoke('cache:clean', maxAgeDays, recentProjectPaths, openAssetPaths),
   revealCache: () => ipcRenderer.invoke('cache:reveal'),
   exportDialog: (defaultName) => ipcRenderer.invoke('export:dialog', defaultName),
-  exportProject: (project, outputPath, overlayId, range) => ipcRenderer.invoke('export:run', project, outputPath, overlayId, range),
+  exportProject: (project, outputPath, overlayId, range, settings) => ipcRenderer.invoke('export:run', project, outputPath, overlayId, range, settings),
+  cancelExport: () => ipcRenderer.invoke('export:cancel'),
+  exportDefaultFolder: () => ipcRenderer.invoke('export:defaultFolder'),
+  chooseExportFolder: (current) => ipcRenderer.invoke('export:chooseFolder', current),
+  exportTarget: (folder, name, ext) => ipcRenderer.invoke('export:target', folder, name, ext),
   showInFolder: (path) => ipcRenderer.invoke('media:showInFolder', path),
   compoundPath: () => ipcRenderer.invoke('media:compoundPath'),
+  saveCompoundImage: (data) => ipcRenderer.invoke('media:saveCompoundImage', data),
   extractAudio: (path) => ipcRenderer.invoke('media:extractAudio', path),
   overlayBegin: () => ipcRenderer.invoke('overlay:begin'),
   overlayBlank: (id, data) => ipcRenderer.invoke('overlay:blank', id, data),

@@ -71,6 +71,11 @@ export type TransitionType =
   | 'zoomIn' // CapCut "Zoom" transition, approximated (xfade=zoomin)
   | 'circleOpen' // iris (xfade=circleopen)
   | 'circleClose'
+  | 'popshots' // the incoming clip's subject pops out in camera flashes (shared/popshots.ts)
+  | 'filmFlare' // drawn film plates over the cut (shared/plateTransitions.ts)
+  | 'filmErase'
+  | 'paperBall' // a crumpled paper ball tears open onto the incoming clip (same file)
+  | 'shutter' // slow-shutter smear burst with zoom blur (own filtergraph, see shared/shutter.ts)
 
 export interface Transition {
   type: TransitionType
@@ -94,7 +99,12 @@ export const TRANSITION_CATALOG: { type: TransitionType; label: string }[] = [
   { type: 'wipeDown', label: 'Wipe down' },
   { type: 'zoomIn', label: 'Zoom' },
   { type: 'circleOpen', label: 'Circle open' },
-  { type: 'circleClose', label: 'Circle close' }
+  { type: 'circleClose', label: 'Circle close' },
+  { type: 'shutter', label: 'Shutter' },
+  { type: 'popshots', label: 'Popshots' },
+  { type: 'filmFlare', label: 'Film flare' },
+  { type: 'paperBall', label: 'Paper ball' },
+  { type: 'filmErase', label: 'Film erase' }
 ]
 
 /** Selectable text fonts. `family` is the CSS/canvas font-family used in the live preview;
@@ -170,14 +180,20 @@ export interface TransformKeyframe {
   y: number
   scale: number
   opacity: number
+  /** Degrees clockwise. Absent = the transform's static `rotation`. */
+  rotation?: number
+  /** How the value travels from this keyframe to the next one. Absent = 'linear'. */
+  easing?: KeyframeEasing
 }
 
-/** Position/scale/opacity for a clip. Static unless `keyframes` has >=2 points, in which case
- *  the static x/y/scale/opacity are ignored and interpolateTransform() drives the value instead.
- *  `rotation` (degrees, clockwise) and `flipH` (horizontal mirror) are always static — they're
- *  driven by the timeline toolbar's rotate/mirror buttons, not keyframed in v1. Both are
- *  optional so pre-existing `.fcproj` files (and the keyframe interpolation result) round-trip
- *  without them. */
+export type KeyframeEasing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold'
+
+/** Position/scale/opacity/rotation for a clip. Static unless `keyframes` has points, in which case
+ *  the static x/y/scale/opacity (and `rotation`, once a keyframe carries one) are ignored and
+ *  interpolateTransform() drives the value instead; a single keyframe holds its value throughout.
+ *  Keyframe times may lie outside the clip (left there by a trim or split): the motion between
+ *  them still plays, exactly as before the cut. `flipH` (horizontal mirror) is always static.
+ *  `rotation` and `flipH` are optional so pre-existing `.fcproj` files round-trip without them. */
 export interface ClipTransform {
   x: number // 0-1, relative to canvas width, anchor center
   y: number // 0-1, relative to canvas height, anchor center
@@ -192,37 +208,60 @@ export function defaultTransform(): ClipTransform {
   return { x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0, flipH: false }
 }
 
-/** Linearly interpolates a transform's value at a clip-local time. Falls back to the static
- *  x/y/scale/opacity when there are no keyframes (or only one). */
+/** How far along (0..1) a keyframe span's value is at time fraction `p`. ffmpegGraph.ts's
+ *  piecewiseLinearExpr writes the same curves as ffmpeg expressions; keep the two in step. */
+export function easeProgress(easing: KeyframeEasing | undefined, p: number): number {
+  switch (easing) {
+    case 'easeIn':
+      return p * p
+    case 'easeOut':
+      return p * (2 - p)
+    case 'easeInOut':
+      return p * p * (3 - 2 * p)
+    case 'hold':
+      return p >= 1 ? 1 : 0
+    default:
+      return p
+  }
+}
+
+/** A transform's value at a clip-local time: the static values without keyframes, else the
+ *  (eased) keyframe track. `rotation` is only returned when a keyframe carries one; otherwise the
+ *  transform's static rotation applies. */
 export function interpolateTransform(
   transform: ClipTransform,
   localT: number
-): { x: number; y: number; scale: number; opacity: number } {
+): { x: number; y: number; scale: number; opacity: number; rotation?: number } {
   const kfs = transform.keyframes
-  if (!kfs || kfs.length < 2) return { x: transform.x, y: transform.y, scale: transform.scale, opacity: transform.opacity }
+  if (!kfs || kfs.length === 0) return { x: transform.x, y: transform.y, scale: transform.scale, opacity: transform.opacity }
+  const turns = kfs.some((k) => k.rotation !== undefined)
+  const rot = (k: TransformKeyframe) => k.rotation ?? transform.rotation ?? 0
+  const pick = (k: TransformKeyframe) => ({ x: k.x, y: k.y, scale: k.scale, opacity: k.opacity, ...(turns ? { rotation: rot(k) } : {}) })
   const sorted = [...kfs].sort((a, b) => a.time - b.time)
-  if (localT <= sorted[0].time) return pickTransform(sorted[0])
+  if (localT <= sorted[0].time) return pick(sorted[0])
   const last = sorted[sorted.length - 1]
-  if (localT >= last.time) return pickTransform(last)
+  if (localT >= last.time) return pick(last)
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i]
     const b = sorted[i + 1]
     if (localT >= a.time && localT <= b.time) {
-      const p = b.time === a.time ? 0 : (localT - a.time) / (b.time - a.time)
+      // A hold jumps on the next keyframe; float noise in the playhead mustn't delay it a frame.
+      if (a.easing === 'hold') return pick(localT >= b.time - HOLD_SLACK ? b : a)
+      const p = easeProgress(a.easing, b.time === a.time ? 0 : (localT - a.time) / (b.time - a.time))
       return {
         x: a.x + (b.x - a.x) * p,
         y: a.y + (b.y - a.y) * p,
         scale: a.scale + (b.scale - a.scale) * p,
-        opacity: a.opacity + (b.opacity - a.opacity) * p
+        opacity: a.opacity + (b.opacity - a.opacity) * p,
+        ...(turns ? { rotation: rot(a) + (rot(b) - rot(a)) * p } : {})
       }
     }
   }
-  return pickTransform(last)
+  return pick(last)
 }
 
-function pickTransform(k: TransformKeyframe) {
-  return { x: k.x, y: k.y, scale: k.scale, opacity: k.opacity }
-}
+/** A 'hold' span ends this many seconds early, so a frame at the next keyframe's time shows it. */
+export const HOLD_SLACK = 1e-4
 
 /* ────────────────────────────────────────────────────────────────────────────
  * Clip effects
@@ -249,6 +288,10 @@ export type ClipEffectType =
   | 'flash' // exposure strobe/flash, effect #4
   | 'mirror' // horizontal mirror fold, effect #12 (simple mirror)
   | 'explosion' // fireball burst overlay (CapCut "Explosion"), see shared/effects.ts
+  | 'zoomBlur' // streaks out from the centre, strongest halfway through, see shared/zoomBlur.ts
+  | 'pixelStretch' // one row or column of pixels pulled out into streaks, see shared/pixelStretch.ts
+  | 'moveTrack' // boxes with position labels on whatever moves, see shared/moveTrack.ts
+  | 'choppy' // sticks on frames at uneven moments, with a slow-shutter smear, see shared/choppy.ts
 
 export interface ClipEffect {
   /** Stable id so the Inspector can key/patch/remove a specific instance. */
@@ -265,6 +308,10 @@ export interface EffectParamSpec {
   max: number
   step: number
   default: number
+  /** A random seed: shown as a Shuffle button instead of a slider, and different on every clip. */
+  shuffle?: boolean
+  /** Picked with a row of buttons instead of a slider: the labels of the values min, min + 1, … */
+  options?: string[]
 }
 
 export interface EffectCatalogEntry {
@@ -342,6 +389,47 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
       // CapCut's sliders: Speed 0..1 (default 0.33) → 0.5×..2× playback; Opacity.
       { key: 'speed', label: 'Speed', min: 0, max: 1, step: 0.01, default: 0.33 },
       { key: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, default: 1 }
+    ]
+  },
+  {
+    type: 'zoomBlur',
+    label: 'Zoom blur',
+    params: [{ key: 'intensity', label: 'Strength', min: 0, max: 1, step: 0.01, default: 0.5 }]
+  },
+  {
+    type: 'pixelStretch',
+    label: 'Pixel stretch',
+    params: [
+      // Which way the streaks run: 0 = right, 1 = down, 2 = left, 3 = up.
+      { key: 'direction', label: 'Direction', min: 0, max: 3, step: 1, default: 0, options: ['→', '↓', '←', '↑'] },
+      // Where the streaks start, from the left (or top) edge.
+      { key: 'position', label: 'Start', min: 0, max: 1, step: 0.01, default: 0.6 }
+    ]
+  },
+  {
+    type: 'moveTrack',
+    label: 'Move Track',
+    params: [
+      { key: 'speed', label: 'Speed', min: 0, max: 1, step: 0.01, default: 0.55 },
+      { key: 'count', label: 'Number of boxes', min: 0, max: 1, step: 0.01, default: 0.7 },
+      { key: 'size', label: 'Box size', min: 0, max: 1, step: 0.01, default: 0.3 },
+      // The colour sliders go round the colour wheel; the right end is white.
+      { key: 'color', label: 'Box color', min: 0, max: 1, step: 0.01, default: 0.98 },
+      { key: 'labelColor', label: 'Label color', min: 0, max: 1, step: 0.01, default: 0.24 },
+      { key: 'opacity', label: 'Box opacity', min: 0, max: 1, step: 0.01, default: 1 },
+      { key: 'trails', label: 'Trails', min: 0, max: 1, step: 0.01, default: 0.2 },
+      { key: 'filter', label: 'Filter', min: 0, max: 1, step: 0.01, default: 0.7 },
+      { key: 'texture', label: 'VHS static', min: 0, max: 1, step: 0.01, default: 0.2 }
+    ]
+  },
+  {
+    type: 'choppy',
+    label: 'Stop motion (choppy)',
+    params: [
+      { key: 'hold', label: 'Choppiness', min: 0, max: 1, step: 0.01, default: 0.4 },
+      { key: 'random', label: 'Randomness', min: 0, max: 1, step: 0.01, default: 0.8 },
+      { key: 'smear', label: 'Smear', min: 0, max: 1, step: 0.01, default: 0.3 },
+      { key: 'seed', label: 'Rhythm', min: 0, max: 9999, step: 1, default: 7, shuffle: true }
     ]
   }
 ]
@@ -455,6 +543,9 @@ export interface MotionBlurSettings {
   times: 1 | 2 | 4 | 6
 }
 
+/** Stabilize strength: least cropping, balanced, or steadiest picture. */
+export type StabilizeLevel = 'minimumCut' | 'recommended' | 'mostStable'
+
 /** A baked stand-in for a media clip's source file (see MediaClip.sourceOverride). */
 export interface SourceOverride {
   path: string
@@ -462,17 +553,115 @@ export interface SourceOverride {
    *  can't decode ProRes 4444). Export always uses `path`. */
   previewPath?: string
   /** What produced it, for the UI ("Background removed"). */
-  kind: 'backgroundRemoved' | 'motionBlur'
+  kind: 'backgroundRemoved' | 'motionBlur' | 'stabilized'
   /** Whether the override file carries an alpha channel (ProRes 4444 / WebM). */
   hasAlpha: boolean
   /** kind 'motionBlur': the settings it was baked with, plus the override it was baked ON TOP of
    *  (e.g. a background-removed bake), which "Remove motion blur" restores. The bake is Rec. 709
    *  SDR whatever the source was, so export must not colour-convert it again. */
   motionBlur?: MotionBlurSettings & { base?: SourceOverride }
+  /** kind 'stabilized': the level it was baked at, and the override it was baked on top of. */
+  stabilize?: { level: StabilizeLevel; base?: SourceOverride }
+  /** kind 'backgroundRemoved', made by clicking a subject: what was picked, to extend it later. */
+  subject?: SubjectCutout
+}
+
+/** A picked subject (shared/subject.ts): the clicks on the source frame at `time`, whether the
+ *  subject is what stays or what goes, and the source seconds it was followed through. */
+export interface SubjectCutout {
+  time: number
+  /** 0..1 in the full (uncropped) source frame, top-left origin. `add`: that is part of it, or
+   *  isn't. `outline`: drawn around it instead of a dot on it (x, y is where the line starts).
+   *  `part`: only what's under the dot (a face, a hand), not the whole person or thing. */
+  clicks: { x: number; y: number; add: boolean; part?: boolean; outline?: { x: number; y: number }[] }[]
+  mode: 'keep' | 'remove'
+  from: number
+  to: number
+}
+
+/** Green screen: pixels near `color` turn transparent. */
+export interface ChromaKey {
+  /** '#rrggbb' */
+  color: string
+  /** 0..1: how far from the key colour still counts as background. */
+  strength: number
+  /** 0..1: width of the soft edge between background and subject. */
+  softness: number
+  /** 0..1: how much key-coloured spill is taken off the subject. */
+  spill: number
+}
+
+export type MaskShape = 'line' | 'mirror' | 'circle' | 'rectangle' | 'heart' | 'star'
+
+/** A shape that limits which part of a clip shows. In the clip's own (cropped) frame, so it moves,
+ *  scales and rotates with the clip. */
+export interface ClipMask {
+  shape: MaskShape
+  /** Centre, 0..1 of the frame. */
+  x: number
+  y: number
+  /** Size as fractions of the frame's width / height. 'line' ignores both; 'mirror' uses `h`. */
+  w: number
+  h: number
+  /** Degrees clockwise. */
+  rotation: number
+  /** 0..1 soft edge, as a fraction of half the frame's shorter side. */
+  feather: number
+  /** Rectangle corner radius, 0..1 of half its shorter side. */
+  radius?: number
+  invert?: boolean
+}
+
+/** How an overlay clip mixes with what's under it. Absent = 'normal'. */
+export type BlendMode = 'normal' | 'screen' | 'multiply' | 'overlay' | 'darken' | 'lighten' | 'softLight' | 'hardLight' | 'colorDodge' | 'colorBurn' | 'difference'
+
+/** One point of a clip's volume envelope; `volume` is a 0..2 gain that replaces MediaClip.volume. */
+export interface VolumeKeyframe {
+  time: number // clip-local timeline seconds
+  volume: number
+}
+
+/** Sound clean-up baked into a cached audio file that preview and export both play. */
+export interface AudioCleanup {
+  /** 0..1 noise reduction strength; 0 = off. */
+  denoise: number
+  /** Even out loudness to a standard level. */
+  normalize: boolean
+  /** The baked audio, covering the same source timeline as the asset. */
+  path?: string
+}
+
+/** 'rows' = one above the other, 'columns' = side by side. */
+export type SplitLayout = 'rows' | 'columns'
+
+/** A clip's place on a split screen. The two sides share `id`, `ratio` and `layout`. */
+export interface SplitPane {
+  id: string
+  /** 0 = top or left, 1 = bottom or right. */
+  slot: 0 | 1
+  /** Slot 0's share of the canvas, 0..1. */
+  ratio: number
+  layout: SplitLayout
+  /** Zoom inside the pane; 1 = just fills it. */
+  zoom: number
+  /** Which part shows, 0..1 along the source's width and height; 0.5 = the middle. */
+  fx: number
+  fy: number
+  /** What to go back to when the split screen is removed. */
+  before: { crop?: ClipCrop; transform: ClipTransform }
 }
 
 export interface MediaClip extends ClipBase {
   kind: 'media'
+  chromaKey?: ChromaKey
+  mask?: ClipMask
+  /** Overlay tracks only; the main track has nothing under it. */
+  blendMode?: BlendMode
+  /** When present (even one point), replaces `volume` over time; see clipVolumeAt. */
+  volumeKeyframes?: VolumeKeyframe[]
+  audioCleanup?: AudioCleanup
+  /** Muffle (as if heard through a wall): strength 0..1, absent = off. See shared/muffle.ts. */
+  muffle?: number
   /** Fade in / out lengths in timeline seconds (the timeline's corner handles, like CapCut).
    *  Video and images fade from/to black on the main track and from/to transparent on overlay
    *  tracks; sound fades with them. */
@@ -497,6 +686,8 @@ export interface MediaClip extends ClipBase {
   reversed: boolean // plays the (speed-adjusted) source range back to front
   /** Edit > Crop. Absent = full frame. */
   crop?: ClipCrop
+  /** On a split screen: `crop` and `transform` then follow from this (shared/splitScreen.ts). */
+  split?: SplitPane
   /** When true, speed changes also shift audio pitch (asetrate) instead of preserving it
    *  (atempo). Optional/absent ⇒ preserve pitch (the default). */
   changeAudioPitch?: boolean
@@ -515,11 +706,57 @@ export interface MediaClip extends ClipBase {
   /** Filters: one colour look (id from FILTER_CATALOG in shared/filters.ts) at an intensity
    *  0..1. Graded on the clip's own pixels before it's fitted/placed, in preview and export. */
   filter?: ClipFilter
+  /** Adjust (CapCut's Inspector → Adjust): Basic sliders, LUT, skin tone protection, HSL and
+   *  Curves. Colour parts bake into one 3D LUT with the filter; the rest are spatial passes.
+   *  See shared/adjust.ts. */
+  adjust?: ClipAdjust
+  /** Motion tracking (image clips): follows an object in a video clip (shared/tracking.ts). */
+  tracking?: TextTracking
 }
 
 export interface ClipFilter {
   id: string
   intensity: number
+}
+
+/** The eight HSL colour ranges, CapCut's order. */
+export type HslColor = 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'blue' | 'purple' | 'magenta'
+/** Hue / saturation / lightness shifts for one colour range, each -100..100. */
+export interface HslShift {
+  h: number
+  s: number
+  l: number
+}
+/** One curve's control points in 0..1 (x ascending; the end points are included). */
+export type CurvePoints = [number, number][]
+export type CurveChannel = 'y' | 'r' | 'g' | 'b'
+
+/**
+ * A clip's Adjust settings, as CapCut's slider values: the bipolar sliders are -50..50 and the
+ * one-sided ones (sharpen, clarity, particles, fade) 0..100. Missing / 0 = untouched.
+ */
+export interface ClipAdjust {
+  temperature?: number
+  tint?: number
+  saturation?: number
+  exposure?: number
+  contrast?: number
+  highlight?: number
+  shadow?: number
+  whites?: number
+  blacks?: number
+  brilliance?: number
+  sharpen?: number
+  clarity?: number
+  particles?: number
+  fade?: number
+  vignette?: number
+  /** Keeps skin tones natural: skin keeps its own hue and saturation through the colour changes. */
+  skinProtect?: boolean
+  /** An imported .cube / .3dl LUT and its strength 0..100. */
+  lut?: { path: string; name: string; intensity: number }
+  hsl?: Partial<Record<HslColor, HslShift>>
+  curves?: Partial<Record<CurveChannel, CurvePoints>>
 }
 
 /** One applied animation preset (id from ANIMATION_CATALOG) and its length in seconds. */
@@ -635,9 +872,17 @@ export interface CaptionWord {
   end: number
 }
 
-export type Clip = MediaClip | TextClip
+/** An effect layer: its `effects` change everything drawn beneath its track while it lasts (text and
+ *  captions stay on top, unchanged). `transform` is unused. */
+export interface EffectClip extends ClipBase {
+  kind: 'effect'
+}
 
-export type TrackType = 'video' | 'audio' | 'text'
+export type Clip = MediaClip | TextClip | EffectClip
+
+/** 'effect' tracks hold effect layers and sit among the video tracks: each one covers the video tracks
+ *  before it in `project.tracks` (shared/effectLayers.ts). */
+export type TrackType = 'video' | 'audio' | 'text' | 'effect'
 
 export interface Track {
   id: string
@@ -646,6 +891,8 @@ export interface Track {
   clips: Clip[]
   muted: boolean
   hidden: boolean
+  /** Clips on a locked track can't be selected or changed. Absent = unlocked. */
+  locked?: boolean
 }
 
 /** Project colour spaces. Rec. 709 (SDR, HD standard) is the default and the only one offered. */
@@ -668,12 +915,39 @@ export interface ProjectCanvas {
   colorSpace?: ColorSpaceId
 }
 
+/** A point on the timeline ruler. Clips and the playhead snap to it. */
+export interface TimelineMarker {
+  id: string
+  time: number // timeline seconds
+  /** 'beat' markers come from beat detection and can be cleared together. */
+  kind: 'marker' | 'beat'
+  label?: string
+  color?: string
+}
+
+/** Choices from the export dialog, remembered with the project. */
+export interface ExportSettings {
+  format: 'mp4' | 'mov' | 'mp3' | 'wav' | 'm4a' | 'flac'
+  codec: 'h264' | 'hevc'
+  /** Short side in pixels; absent = the project's resolution. */
+  resolution?: 480 | 720 | 1080 | 1440 | 2160
+  /** Absent = the project's frame rate. */
+  fps?: 24 | 25 | 30 | 50 | 60
+  quality: 'lower' | 'recommended' | 'higher' | 'custom'
+  /** Mbit/s, for quality 'custom'. */
+  bitrateMbps?: number
+}
+
 export interface Project {
+  markers?: TimelineMarker[]
+  exportSettings?: ExportSettings
   id: string
   name: string
   canvas: ProjectCanvas
   tracks: Track[]
   assets: MediaAsset[]
+  /** "Main track magnet" switched off: the first video track may have gaps. Absent = magnet on. */
+  mainMagnetOff?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -734,9 +1008,9 @@ export function resolveSourceOverridesWithAudio(project: Project): { project: Pr
       if (!id) {
         id = `${c.assetId}::override::${extra.length}`
         byKey.set(key, id)
-        // A motion-blur bake is already Rec. 709 SDR (HDR was tone-mapped while baking): drop the
-        // source's colour tags so export doesn't convert it a second time.
-        const color = c.sourceOverride.kind === 'motionBlur' ? undefined : base.color
+        // Motion-blur and stabilized bakes are already Rec. 709 SDR (HDR was tone-mapped while
+        // baking): drop the source's colour tags so export doesn't convert it a second time.
+        const color = c.sourceOverride.kind === 'backgroundRemoved' ? base.color : undefined
         extra.push({ ...base, id, path: c.sourceOverride.path, previewPath: undefined, color })
         audioAssetFor.set(id, c.assetId)
       }
@@ -750,6 +1024,8 @@ export function resolveSourceOverridesWithAudio(project: Project): { project: Pr
 export function projectDuration(project: Project): number {
   let max = 0
   for (const track of project.tracks) {
+    // An effect layer has nothing of its own to show, so it doesn't make the video longer.
+    if (track.type === 'effect') continue
     for (const clip of track.clips) {
       max = Math.max(max, clip.start + clip.duration)
     }

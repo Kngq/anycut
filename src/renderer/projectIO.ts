@@ -3,6 +3,7 @@ import { useProjectStore } from './state/projectStore'
 import { useRecentsStore } from './state/recentsStore'
 import { useToastStore } from './state/toastStore'
 import { refreshAsset } from './media'
+import { checkCleanedAudio } from './state/audioCleanupStore'
 
 /**
  * Single place for loading/saving projects so every entry point (Home, Open…, Recents, Save,
@@ -41,6 +42,7 @@ export async function checkMedia(): Promise<void> {
       .push('error', `${missingIds.length} media file${missingIds.length === 1 ? ' is' : 's are'} offline (moved, renamed, or on an unplugged drive). Use "Locate" in the media bin to relink.`)
   }
   for (const a of current.assets) if (!missingPaths.has(a.path)) void refreshAsset(a)
+  void checkCleanedAudio()
 }
 
 /** Asks the user to locate one missing asset, auto-relinks siblings found in the same folder, and
@@ -55,6 +57,7 @@ export async function locateMissing(assetId: string): Promise<number> {
   relinkAssets(map)
   const relinked = useProjectStore.getState().project.assets.filter((a) => Object.values(map).includes(a.path))
   for (const a of relinked) void refreshAsset(a)
+  void checkCleanedAudio()
   const count = Object.keys(map).length
   if (count > 1) useToastStore.getState().push('info', `Relinked ${count} files (found ${count - 1} more in the same folder).`)
   return count

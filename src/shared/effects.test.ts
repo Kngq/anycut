@@ -129,7 +129,7 @@ describe('effectToFfmpegFilters', () => {
   it('maps blur to gblur with a sigma scaling with intensity', () => {
     const e = createEffect('blur', 'b')
     e.params.intensity = 0.5
-    const out = effectToFfmpegFilters(e, 1080, 1920, 30)
+    const out = effectToFfmpegFilters(e, 1080, 1920, 30, 5)
     expect(out).toHaveLength(1)
     expect(out[0]).toMatch(/^gblur=sigma=/)
   })
@@ -137,18 +137,18 @@ describe('effectToFfmpegFilters', () => {
   it('blur with zero intensity emits no filter', () => {
     const e = createEffect('blur', 'b')
     e.params.intensity = 0
-    expect(effectToFfmpegFilters(e, 1080, 1920, 30)).toEqual([])
+    expect(effectToFfmpegFilters(e, 1080, 1920, 30, 5)).toEqual([])
   })
 
   it('maps black & white to a hue desaturate', () => {
     const e = createEffect('blackWhite', 'bw')
     e.params.intensity = 1
-    expect(effectToFfmpegFilters(e, 1080, 1920, 30)).toEqual(['hue=s=0.000'])
+    expect(effectToFfmpegFilters(e, 1080, 1920, 30, 5)).toEqual(['hue=s=0.000'])
   })
 
   it('maps vignette to the vignette filter with an angle', () => {
     const e = createEffect('vignette', 'v')
-    const out = effectToFfmpegFilters(e, 1080, 1920, 30)
+    const out = effectToFfmpegFilters(e, 1080, 1920, 30, 5)
     expect(out[0]).toMatch(/^vignette=angle=/)
   })
 
@@ -156,14 +156,14 @@ describe('effectToFfmpegFilters', () => {
     const e = createEffect('grain', 'g')
     e.params.desaturate = 0.5
     e.params.intensity = 0.5
-    const out = effectToFfmpegFilters(e, 1080, 1920, 30)
+    const out = effectToFfmpegFilters(e, 1080, 1920, 30, 5)
     expect(out.some((f) => f.startsWith('hue=s='))).toBe(true)
     expect(out.some((f) => f.startsWith('noise='))).toBe(true)
   })
 
   it('shake emits a scale+crop pair with per-frame eval on the scale', () => {
     const e = createEffect('shake', 's')
-    const out = effectToFfmpegFilters(e, 1080, 1920, 30)
+    const out = effectToFfmpegFilters(e, 1080, 1920, 30, 5)
     expect(out).toHaveLength(2)
     expect(out[0]).toContain('scale=')
     expect(out[0]).toContain('eval=frame')
@@ -175,7 +175,7 @@ describe('effectToFfmpegFilters', () => {
 
   it('kenBurns emits a scale+crop pair', () => {
     const e = createEffect('kenBurns', 'kb')
-    const out = effectToFfmpegFilters(e, 1080, 1920, 30)
+    const out = effectToFfmpegFilters(e, 1080, 1920, 30, 5)
     expect(out).toHaveLength(2)
     expect(out[0]).toContain('scale=')
     expect(out[1]).toContain('crop=')
@@ -183,7 +183,7 @@ describe('effectToFfmpegFilters', () => {
 
   it('mirror produces no inline filters (it needs a subgraph)', () => {
     const e = createEffect('mirror', 'm')
-    expect(effectToFfmpegFilters(e, 1080, 1920, 30)).toEqual([])
+    expect(effectToFfmpegFilters(e, 1080, 1920, 30, 5)).toEqual([])
     expect(effectNeedsSubgraph(e)).toBe(true)
   })
 })
@@ -266,7 +266,7 @@ describe('explosion', () => {
       { effectAssetDir: '/res/effects' }
     )
     expect(plan.inputs.join(' ')).toContain('-loop 1 -framerate 30 -i /res/effects/explosion.png')
-    expect(plan.filterComplex).toContain('crop=256:256:')
+    expect(plan.filterComplex).toContain('crop=384:384:')
     expect(plan.filterComplex).toMatch(/overlay=x=-420:y=0:enable='lt\(t\\,/)
   })
 })

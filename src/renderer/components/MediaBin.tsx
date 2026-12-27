@@ -1,15 +1,20 @@
+import { firstTrackFor } from '@shared/mediaDrop'
 import { useEffect, useRef, useState } from 'react'
 import FiltersPanel from './FiltersPanel'
+import AdjustBinPanel from './AdjustBinPanel'
 import type { ReactNode, WheelEvent as ReactWheelEvent } from 'react'
 import { useBinRequest } from '../state/layoutStore'
 import { canHaveTransition, useProjectStore } from '../state/projectStore'
 import { EffectPreview, TransitionPreview } from './EffectPreview'
 import CaptionsPanel from './CaptionsPanel'
+import { clearClipEffects } from '../clearEffects'
+import { importDroppedSubtitles } from '../subtitleIO'
 import {
   EFFECT_CATALOG,
   TRANSITION_CATALOG,
   effectCatalogEntry,
   formatMMSS,
+  projectDuration,
   type Clip,
   type ClipEffectType,
   type MediaAsset,
@@ -18,7 +23,8 @@ import {
 import { ASSET_DRAG_MIME, assetsFromPaths, droppedFilePaths } from '../media'
 import { locateMissing } from '../projectIO'
 import { endAssetDrag, endFxDrag, startAssetDrag, startFxDrag } from '../dragPayload'
-import { DEFAULT_TRANSITION_SECONDS } from '@shared/dropTargets'
+import { defaultTransitionSeconds } from '@shared/dropTargets'
+import { placeEffectLayer } from '@shared/effectLayers'
 
 function TabIcon({ children }: { children: ReactNode }) {
   return (
@@ -28,7 +34,7 @@ function TabIcon({ children }: { children: ReactNode }) {
   )
 }
 
-type TabId = 'media' | 'audio' | 'text' | 'stickers' | 'effects' | 'transitions' | 'captions' | 'filters' | 'adjust'
+type TabId = 'media' | 'audio' | 'text' | 'effects' | 'transitions' | 'captions' | 'filters' | 'adjust'
 
 const TABS: { id: TabId; label: string; enabled: boolean; icon: ReactNode }[] = [
   {
@@ -64,16 +70,6 @@ const TABS: { id: TabId; label: string; enabled: boolean; icon: ReactNode }[] = 
       <TabIcon>
         <line x1="5" y1="6" x2="19" y2="6" />
         <line x1="12" y1="6" x2="12" y2="19" />
-      </TabIcon>
-    )
-  },
-  {
-    id: 'stickers',
-    label: 'Stickers',
-    enabled: false,
-    icon: (
-      <TabIcon>
-        <path d="M12 3l2.47 5.4 5.93.58-4.47 4.03 1.3 5.84L12 15.9l-5.23 2.95 1.3-5.84L3.6 8.98l5.93-.58z" />
       </TabIcon>
     )
   },
@@ -124,7 +120,7 @@ const TABS: { id: TabId; label: string; enabled: boolean; icon: ReactNode }[] = 
   {
     id: 'adjust',
     label: 'Adjust',
-    enabled: false,
+    enabled: true,
     icon: (
       <TabIcon>
         <line x1="6" y1="4" x2="6" y2="20" />
@@ -233,6 +229,7 @@ export default function MediaBin() {
   const selectedClipId = useProjectStore((s) => s.selectedClipId)
   const addClipEffect = useProjectStore((s) => s.addClipEffect)
   const removeClipEffect = useProjectStore((s) => s.removeClipEffect)
+  const addEffectLayer = useProjectStore((s) => s.addEffectLayer)
   const setClipTransition = useProjectStore((s) => s.setClipTransition)
   const [dropActive, setDropActive] = useState(false)
   const [activeTab, setActiveTab] = useState<TabId>('media')
@@ -241,6 +238,7 @@ export default function MediaBin() {
     if (binRequest) setActiveTab(binRequest.tab as TabId)
   }, [binRequest])
 
+  const timelineEnd = projectDuration(project)
   // The clip the Effects/Transitions tabs act on (mirrors the Inspector's selection).
   let selectedClip: Clip | null = null
   for (const track of project.tracks) {
@@ -261,18 +259,20 @@ export default function MediaBin() {
 
   function handleAddToTimeline(asset: MediaAsset) {
     const trackType = asset.kind === 'audio' ? 'audio' : 'video'
-    const track = project.tracks.find((t) => t.type === trackType)
+    const track = firstTrackFor(project, trackType)
     if (!track) return
     addMediaClipToTrack(track.id, asset, playhead)
   }
 
   function handleAddText() {
-    const textTrack = project.tracks.find((t) => t.type === 'text')
+    const textTrack = firstTrackFor(project, 'text')
     if (textTrack) addTextClipToTrack(textTrack.id, playhead)
   }
 
   function handleApplyEffect(type: ClipEffectType) {
-    if (selectedClipId) addClipEffect(selectedClipId, type)
+    if (selectedClipId && selectedClip && selectedClip.kind !== 'text') return addClipEffect(selectedClipId, type)
+    const place = placeEffectLayer(project, { trackId: null, time: playhead, pxPerSecond: 1, playhead, snap: false })
+    if (place) addEffectLayer(type, place)
   }
 
   function handleApplyTransition(type: TransitionType) {
@@ -280,7 +280,7 @@ export default function MediaBin() {
     // One undo step: keep an existing transition's length, else CapCut's 0.5 s default.
     // A no-op on clips that can't carry a transition.
     const existing = selectedClip?.transitionIn?.duration ?? 0
-    setClipTransition(selectedClipId, { type, duration: existing > 0 ? existing : DEFAULT_TRANSITION_SECONDS })
+    setClipTransition(selectedClipId, { type, duration: existing > 0 ? existing : defaultTransitionSeconds(type) })
   }
 
   function handleRemoveAsset(asset: MediaAsset, e: React.MouseEvent) {
@@ -304,6 +304,7 @@ export default function MediaBin() {
 
   function onDrop(e: React.DragEvent) {
     setDropActive(false)
+    if (importDroppedSubtitles(e.dataTransfer)) e.preventDefault()
     const paths = droppedFilePaths(e.dataTransfer)
     if (paths.length === 0) return
     e.preventDefault()
@@ -455,21 +456,34 @@ export default function MediaBin() {
         <div className="media-bin-body">
           <div className="empty-hint" style={{ padding: '0 0 8px' }}>
             {selectedClip && selectedClip.kind === 'media'
-              ? 'Drag an effect onto a clip, or click to add it to the selected clip.'
-              : 'Drag an effect onto a video or image clip, or select a clip and click.'}
+              ? 'Click to add an effect to the selected clip, or drag it above your clips to cover them all.'
+              : 'Drag an effect onto a clip, or above your clips to cover them all.'}
           </div>
           <div className="fx-grid">
+            <button
+              className={`fx-card ${selectedClip?.kind === 'media' ? '' : 'fx-card-disabled'} ${selectedClip?.kind === 'media' && !selectedClip.effects?.length ? 'active' : ''}`}
+              onClick={() => selectedClipId && clearClipEffects(selectedClipId)}
+              title={selectedClip?.kind === 'media' ? 'Remove all effects from the selected clip' : 'Select a clip to remove its effects'}
+            >
+              <span className="fx-none-stage">
+                <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                  <path d="M5.5 16.5l11-11" stroke="currentColor" strokeWidth="1.5" />
+                </svg>
+              </span>
+              <span className="fx-card-label">None</span>
+            </button>
             {EFFECT_CATALOG.map((entry) => {
-              const applicable = selectedClip?.kind === 'media'
+              const onClip = !!selectedClip && selectedClip.kind !== 'text'
               return (
                 <button
                   key={entry.type}
-                  className={`fx-card ${applicable ? '' : 'fx-card-disabled'}`}
+                  className={`fx-card ${onClip || timelineEnd > playhead ? '' : 'fx-card-disabled'}`}
                   draggable
                   onDragStart={(e) => startFxDrag(e, { kind: 'effect', type: entry.type })}
                   onDragEnd={endFxDrag}
-                  onClick={() => applicable && handleApplyEffect(entry.type)}
-                  title={applicable ? `Add "${entry.label}" (or drag onto a clip)` : `Drag "${entry.label}" onto a clip`}
+                  onClick={() => handleApplyEffect(entry.type)}
+                  title={onClip ? `Add "${entry.label}" to the selected clip` : `Add "${entry.label}" over everything at the playhead (or drag it onto a clip)`}
                 >
                   <EffectPreview type={entry.type} />
                   <span className="fx-card-label">{entry.label}</span>
@@ -494,6 +508,7 @@ export default function MediaBin() {
         </div>
       )}
       {activeTab === 'filters' && <FiltersPanel selectedClip={selectedClip} />}
+      {activeTab === 'adjust' && <AdjustBinPanel selectedClip={selectedClip} />}
       {activeTab === 'transitions' && (
         <div className="media-bin-body">
           <div className="empty-hint" style={{ padding: '0 0 8px' }}>

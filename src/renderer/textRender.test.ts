@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { animationScale, clipWords, pageAt } from './textRender'
+import { animationScale, clipWords, drawTextClip, pageAt, textBlockBounds } from './textRender'
 import { defaultTransform, type TextClip } from '@shared/types'
 
 function clip(text: string, words?: [string, number, number][]): TextClip {
@@ -49,5 +49,42 @@ describe('animationScale', () => {
   it('squash scales x only', () => {
     expect(animationScale('squash', 0)).toEqual([0.8, 1])
     expect(animationScale('squash', 0.2)).toEqual([1, 1])
+  })
+})
+
+describe('drawTextClip rotation', () => {
+  /** Records ctx.rotate calls; everything else is a no-op. */
+  const turns = (c: TextClip, t: number) => {
+    const out: number[] = []
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (o, key) => (key in o ? o[key as string] : key === 'measureText' ? () => ({ width: 50 }) : key === 'rotate' ? (r: number) => out.push((r * 180) / Math.PI) : () => undefined)
+    })
+    drawTextClip(ctx as unknown as CanvasRenderingContext2D, c, t, 320, 240)
+    return out
+  }
+  it('turns by the static rotation, or the keyframed one at that time', () => {
+    const c = clip('hi')
+    expect(turns(c, 11)).toEqual([])
+    expect(turns({ ...c, transform: { ...c.transform, rotation: 30 } }, 11)[0]).toBeCloseTo(30)
+    const kf = (time: number, rotation: number) => ({ time, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation })
+    expect(turns({ ...c, transform: { ...c.transform, keyframes: [kf(0, 0), kf(2, 90)] } }, 11)[0]).toBeCloseTo(45)
+  })
+})
+
+describe('plain caption wrapping', () => {
+  // Every character is 10 px wide, whatever the font.
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (o, k: string) => (k === 'measureText' ? (s: string) => ({ width: s.length * 10 }) : k in o ? o[k] : () => undefined)
+  }) as unknown as CanvasRenderingContext2D
+  const heightOf = (c: TextClip, canvasWidth: number) => {
+    drawTextClip(ctx, c, 10.5, canvasWidth, 1000)
+    return textBlockBounds.get('c')!
+  }
+  it('a caption wider than the canvas wraps; one that fits, and other text, stay on one line', () => {
+    const text = 'aaaa bbbb cccc dddd' // 190 px
+    const caption = clip(text, [])
+    expect(heightOf(caption, 190)).toMatchObject({ w: 190, h: 72 })
+    expect(heightOf(caption, 160)).toMatchObject({ w: 140, h: 144 })
+    expect(heightOf(clip(text), 160)).toMatchObject({ w: 190, h: 72 })
   })
 })

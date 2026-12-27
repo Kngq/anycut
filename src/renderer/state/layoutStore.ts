@@ -14,9 +14,13 @@ interface LayoutPrefs {
    *  decode (ProRes, DNxHD, …). Turning it off previews the original directly — faster import,
    *  but such clips may show blank in the preview (export always uses the original regardless). */
   useProxies: boolean
+  /** "Auto snapping": dragged and trimmed clips stick to clip edges and the playhead. */
+  snapping: boolean
+  /** "Linkage": text, audio and overlays move with the main-track clip they start over. */
+  linkage: boolean
 }
 
-const DEFAULTS: LayoutPrefs = { mediaBinWidth: 220, inspectorWidth: 280, timelineHeight: 260, trackHeight: 'default', useProxies: true }
+const DEFAULTS: LayoutPrefs = { mediaBinWidth: 220, inspectorWidth: 280, timelineHeight: 260, trackHeight: 'default', useProxies: true, snapping: true, linkage: true }
 
 // Panels can be dragged well below their default size, but never past the point where they'd
 // become unusable (or, for the timeline, disappear entirely — the bug this was built to fix).
@@ -55,6 +59,8 @@ interface LayoutState extends LayoutPrefs {
   setTimelineHeight: (h: number) => void
   setTrackHeight: (mode: TrackHeightMode) => void
   setUseProxies: (v: boolean) => void
+  setSnapping: (v: boolean) => void
+  setLinkage: (v: boolean) => void
 }
 
 export const useLayoutStore = create<LayoutState>((set, get) => ({
@@ -88,6 +94,18 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
       const next = { ...pick(get()), useProxies: v }
       persist(next)
       return next
+    }),
+  setSnapping: (v) =>
+    set(() => {
+      const next = { ...pick(get()), snapping: v }
+      persist(next)
+      return next
+    }),
+  setLinkage: (v) =>
+    set(() => {
+      const next = { ...pick(get()), linkage: v }
+      persist(next)
+      return next
     })
 }))
 
@@ -97,7 +115,9 @@ function pick(s: LayoutState): LayoutPrefs {
     inspectorWidth: s.inspectorWidth,
     timelineHeight: s.timelineHeight,
     trackHeight: s.trackHeight,
-    useProxies: s.useProxies
+    useProxies: s.useProxies,
+    snapping: s.snapping,
+    linkage: s.linkage
   }
 }
 
@@ -109,4 +129,14 @@ export const useBinRequest = create<{
 }>((set) => ({
   request: null,
   open: (tab, captionScope) => set({ request: { tab, captionScope, nonce: Date.now() } })
+}))
+
+/** One-shot requests to switch the Inspector to a clip tab (e.g. the left Adjust panel opening
+ *  Inspector → Adjust). Session-only. */
+export const useInspectorRequest = create<{
+  request: { tab: 'video' | 'speed' | 'animation' | 'adjust'; nonce: number } | null
+  open: (tab: 'video' | 'speed' | 'animation' | 'adjust') => void
+}>((set) => ({
+  request: null,
+  open: (tab) => set({ request: { tab, nonce: Date.now() } })
 }))

@@ -101,6 +101,7 @@
   --track-video: #2a6fb8;
   --track-audio: #3a7a5a;
   --track-text: #7a5a3a;
+  --track-effect: #65479e;
 }
 
 * {
@@ -489,22 +490,14 @@ select option {
   max-height: 100%;
   max-width: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
 }
 
-/* Transport controls centered under the preview (replaces the removed top-bar play/pause). */
+/* Transport controls, centred in the bar under the preview (.pv-bar in preview.css). */
 .preview-controls {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 8px;
-  background: rgba(20, 24, 30, 0.6);
-  border-radius: 6px;
-  padding: 3px 8px;
 }
 
 .preview-playpause,
@@ -656,9 +649,14 @@ canvas.preview-canvas {
 
 .timeline-body {
   position: relative;
+  /* At least as tall as the panel, so the header column and playhead reach its bottom. */
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
 }
 
 .ruler {
+  flex: none;
   height: 24px;
   /* Always visible: sticks to the top of the scroll area while the tracks scroll under it. */
   position: sticky;
@@ -666,6 +664,9 @@ canvas.preview-canvas {
   z-index: 13;
   border-bottom: 1px solid var(--border);
   background: var(--bg-2);
+  /* The last label can hang past the end; don't let it widen the scroll area. `clip` rather than
+     `hidden`, which would stop the corner below from sticking. */
+  overflow-x: clip;
 }
 
 /* Ruler marks drawn as classic tick LINES rising from the bottom edge: short lines for minor
@@ -700,9 +701,10 @@ canvas.preview-canvas {
   white-space: nowrap;
 }
 
+/* No line between rows: the gap around the clips is what separates the tracks, as in CapCut. */
 .track-row {
   display: flex;
-  border-bottom: 1px solid var(--border);
+  flex: none;
   height: 92px;
 }
 
@@ -749,7 +751,8 @@ canvas.preview-canvas {
   flex: none;
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 5px;
+  gap: 3px;
   color: var(--text-dim);
   background: var(--bg-2);
   border-right: 1px solid var(--border);
@@ -758,6 +761,105 @@ canvas.preview-canvas {
   /* Above everything that scrolls in the lanes (clips, a dragged clip at 10, the playhead at 5),
      so the timeline slides under the label column instead of over it. */
   z-index: 12;
+}
+
+.track-filler {
+  display: flex;
+  flex: 1 0 0;
+}
+
+/* The rows above and below the main track. Both take an equal share of the free height, which
+   leaves the main track in the vertical middle; a group with more rows than that just grows. */
+.track-group {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 0;
+}
+
+/* Empty timeline: one dotted drop area where the main track will be. */
+.empty-drop {
+  position: sticky;
+  left: 98px;
+  height: calc(100% - 8px);
+  margin: 4px 8px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 24px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.28);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.empty-drop svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.empty-drop.over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: #fff;
+}
+
+/* Track header buttons: lock, hide, mute. Lit while switched on. */
+.track-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.track-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.track-btn:hover {
+  background: var(--bg-3);
+  color: #fff;
+}
+
+.track-btn.on {
+  color: var(--accent);
+}
+
+/* Hidden tracks (and muted audio tracks) are dimmed: they're not in the preview or the export. */
+.track-row.is-hidden .clip,
+.track-row.is-hidden .transition-block {
+  filter: brightness(0.35);
+}
+
+.track-row.is-muted .clip.audio {
+  filter: brightness(0.5);
+}
+
+/* Locked tracks: striped, and nothing on them reacts to the mouse. */
+.track-row.is-locked .track-lane * {
+  pointer-events: none;
+}
+
+.track-row.is-locked .track-lane::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.07) 0 5px, transparent 5px 12px);
 }
 
 /* The ruler's counterpart of the label column: ticks and the playhead handle pass under it. */
@@ -885,6 +987,11 @@ canvas.preview-canvas {
 
 .clip.text {
   background: var(--track-text);
+}
+
+.clip.effect,
+.drop-ghost.effect {
+  background: var(--track-effect);
 }
 
 .clip.selected {
@@ -1233,6 +1340,16 @@ canvas.preview-canvas {
   aspect-ratio: 1 / 1;
   border-radius: 4px;
   background: #000;
+}
+
+.fx-none-stage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 4px;
+  background: var(--bg-3);
+  color: var(--text-dim);
 }
 
 .fx-card-label {
@@ -2994,6 +3111,7 @@ input[type='range'].tl-zoom {
 /* ── Filters tab ── */
 .filters-panel .filter-cats {
   margin-top: 0;
+  flex-wrap: wrap;
 }
 .filter-hint {
   padding: 0 0 10px;
@@ -3041,8 +3159,10 @@ input[type='range'].tl-zoom {
   position: absolute;
   inset: 0;
   margin: auto;
-  color: #fff;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+  color: var(--text-dim);
+}
+.filter-tile-stage:has(.filter-none-icon) {
+  background: var(--bg-3);
 }
 .filter-tile-label {
   font-size: 11px;
@@ -3170,4 +3290,205 @@ input[type='range'].tl-zoom {
 .toggle-btn.wide {
   width: auto;
   padding: 0 8px;
+}
+
+/* ───────────── Adjust (Inspector → Adjust, left panel → Adjust) ───────────── */
+.adjust-subtabs {
+  margin-top: 0;
+}
+.adj-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 2px 0 10px;
+}
+.adj-head-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.link-button:disabled {
+  color: var(--text-dim);
+  opacity: 0.5;
+  cursor: default;
+  text-decoration: none;
+}
+.adj-group {
+  padding: 10px 0 6px;
+  border-top: 1px solid var(--border);
+}
+.adj-group-title {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+.adj-row {
+  margin-bottom: 6px;
+}
+.adj-row > label {
+  flex: 0 0 82px;
+}
+.adj-slider {
+  flex: 1;
+  min-width: 0;
+}
+.adj-note {
+  padding: 0 0 6px;
+  font-size: 11px;
+}
+.adj-lut-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+}
+.adj-lut-pick select {
+  flex: 1;
+  min-width: 0;
+}
+.adj-import {
+  flex: none;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+/* Bipolar sliders fill from the middle; colour sliders show their gradient. */
+input[type='range'].adj-bipolar::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.12) 0 min(50%, var(--p)),
+    #fff min(50%, var(--p)) max(50%, var(--p)),
+    rgba(255, 255, 255, 0.12) max(50%, var(--p)) 100%
+  );
+}
+input[type='range'].adj-grad::-webkit-slider-runnable-track {
+  height: 3px;
+  background: var(--track);
+}
+.hsl-swatches,
+.curve-channels {
+  display: flex;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.hsl-swatch,
+.curve-channel {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: var(--swatch);
+  box-shadow: 0 0 0 2px transparent;
+  cursor: pointer;
+}
+.hsl-swatch:hover,
+.curve-channel:hover {
+  background: var(--swatch);
+  filter: brightness(1.1);
+}
+.hsl-swatch.active,
+.curve-channel.active {
+  box-shadow: 0 0 0 2px var(--bg-1, #1e1e22), 0 0 0 3.5px #fff;
+}
+.hsl-swatch.edited::after,
+.curve-channel.edited::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.curve-graph {
+  display: block;
+  background: var(--bg-0);
+  border-radius: 4px;
+  cursor: crosshair;
+  touch-action: none;
+  margin-bottom: 8px;
+}
+.curve-grid {
+  stroke: rgba(255, 255, 255, 0.08);
+  stroke-width: 1;
+}
+.curve-diagonal {
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.curve-point {
+  fill: var(--bg-0);
+  stroke-width: 1.6;
+  cursor: grab;
+}
+.adjust-bin-section {
+  margin-bottom: 18px;
+}
+.adjust-bin-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+.adjust-bin-open {
+  width: 100%;
+  height: 30px;
+  margin-bottom: 8px;
+}
+.adjust-bin.drag-over {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.lut-tile {
+  position: relative;
+}
+.lut-tile-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+.lut-tile-pick:hover {
+  background: transparent;
+}
+.lut-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  opacity: 0;
+}
+.lut-tile:hover .lut-remove {
+  opacity: 1;
+}
+.lut-missing {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 2px;
+  font-size: 10px;
+  text-align: center;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+}
+.lut-import .filter-tile-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-0);
+  color: var(--text-dim);
 }

@@ -22,6 +22,7 @@ import {
   type Track,
   type TrackType
 } from './types'
+import { isMagneticTrack } from './mainTrack'
 
 export type Repack = (track: Track) => Track
 export type NewId = () => string
@@ -38,7 +39,7 @@ export interface ClipAttributes {
   kind: Clip['kind']
   transform: ClipTransform
   effects?: ClipEffect[]
-  media?: Pick<MediaClip, 'volume' | 'muted' | 'speed' | 'speedKeyframes' | 'reversed' | 'changeAudioPitch' | 'filter' | 'animations'> & { crop?: ClipCrop }
+  media?: Pick<MediaClip, 'volume' | 'volumeKeyframes' | 'muted' | 'muffle' | 'speed' | 'speedKeyframes' | 'reversed' | 'changeAudioPitch' | 'filter' | 'animations' | 'adjust' | 'chromaKey' | 'mask' | 'blendMode'> & { crop?: ClipCrop }
   text?: Pick<TextClip, 'fontSize' | 'color' | 'bold' | 'italic' | 'underline' | 'textCase' | 'fontFamily' | 'stroke' | 'look'>
 }
 
@@ -123,12 +124,21 @@ export function pasteClips(project: Project, board: ClipClipboard, playhead: num
   const regroup = new Map<string, string>()
   const ids: string[] = []
   const byTrack = new Map<string, Clip[]>()
+  // Effect tracks go away with their last layer, so there may be none to paste onto.
+  if (board.items.some((i) => i.trackType === 'effect') && !project.tracks.some((t) => t.type === 'effect')) {
+    project = { ...project, tracks: [...project.tracks, { id: newId(), type: 'effect', name: 'Effects', clips: [], muted: false, hidden: false }] }
+  }
   for (const item of board.items) {
     const track = project.tracks.find((t) => t.id === item.trackId && t.type === item.trackType) ?? project.tracks.find((t) => t.type === item.trackType)
     if (!track) continue
     const clip = clone(item.clip)
     clip.id = newId()
     clip.trackId = track.id
+    if (clip.kind === 'media' && clip.split) {
+      // A pasted pair is a split screen of its own (a side pasted alone gets the whole canvas).
+      if (!regroup.has(clip.split.id)) regroup.set(clip.split.id, newId())
+      clip.split.id = regroup.get(clip.split.id)!
+    }
     if (clip.groupId) {
       if (!regroup.has(clip.groupId)) regroup.set(clip.groupId, newId())
       clip.groupId = regroup.get(clip.groupId)
@@ -141,8 +151,8 @@ export function pasteClips(project: Project, board: ClipClipboard, playhead: num
   const next = mapTracks(project, (t) => {
     const add = byTrack.get(t.id)
     if (!add) return t
-    // Only the main video roll inserts by position; overlay tracks float (repack sorts by start).
-    if (t.type !== 'video' || t.id !== project.tracks.find((x) => x.type === 'video')?.id) return repack({ ...t, clips: [...t.clips, ...add] })
+    // Only the magnetic main roll inserts by position; overlay tracks float (repack sorts by start).
+    if (!isMagneticTrack(project, t.id)) return repack({ ...t, clips: [...t.clips, ...add] })
     // Insert at the clip boundary nearest the playhead.
     let index = t.clips.length
     for (let i = 0; i < t.clips.length; i++) {
@@ -157,20 +167,28 @@ export function pasteClips(project: Project, board: ClipClipboard, playhead: num
 }
 
 export function copyAttributes(clip: Clip): ClipAttributes {
-  const base: ClipAttributes = { kind: clip.kind, transform: clone(clip.transform), effects: clip.effects ? clone(clip.effects) : undefined }
+  // A split-screen pane has its own placement; what it gives is the clip's from before.
+  const own = clip.kind === 'media' && clip.split ? clip.split.before : { transform: clip.transform, crop: clip.kind === 'media' ? clip.crop : undefined }
+  const base: ClipAttributes = { kind: clip.kind, transform: clone(own.transform), effects: clip.effects ? clone(clip.effects) : undefined }
   if (clip.kind === 'media') {
     base.media = {
       volume: clip.volume,
+      volumeKeyframes: clip.volumeKeyframes ? clone(clip.volumeKeyframes) : undefined,
       muted: clip.muted,
+      muffle: clip.muffle,
       speed: clip.speed,
       speedKeyframes: clip.speedKeyframes ? clone(clip.speedKeyframes) : undefined,
       reversed: clip.reversed,
       changeAudioPitch: clip.changeAudioPitch,
-      crop: clip.crop ? { ...clip.crop } : undefined,
+      crop: own.crop ? { ...own.crop } : undefined,
       filter: clip.filter ? { ...clip.filter } : undefined,
-      animations: clip.animations ? clone(clip.animations) : undefined
+      animations: clip.animations ? clone(clip.animations) : undefined,
+      adjust: clip.adjust ? clone(clip.adjust) : undefined,
+      chromaKey: clip.chromaKey ? { ...clip.chromaKey } : undefined,
+      mask: clip.mask ? { ...clip.mask } : undefined,
+      blendMode: clip.blendMode
     }
-  } else {
+  } else if (clip.kind === 'text') {
     const { fontSize, color, bold, italic, underline, textCase, fontFamily, stroke, look } = clip
     base.text = clone({ fontSize, color, bold, italic, underline, textCase, fontFamily, stroke, look })
   }
@@ -188,9 +206,18 @@ export function pasteAttributes(project: Project, ids: readonly string[], attrs:
     if (!t.clips.some((c) => set.has(c.id))) return t
     const clips = t.clips.map((c): Clip => {
       if (!set.has(c.id)) return c
-      const common = { transform: clone(attrs.transform), effects: attrs.effects ? clone(attrs.effects) : undefined }
+      const effects = attrs.effects ? clone(attrs.effects) : undefined
+      // An effect layer only has effects to give, or to take.
+      if (c.kind === 'effect') return effects ? { ...c, effects } : c
+      if (attrs.kind === 'effect') return { ...c, effects }
+      const common = { transform: clone(attrs.transform), effects }
       if (c.kind === 'media') {
         const m: MediaClip = { ...c, ...common, ...(attrs.media && !c.frozen ? clone(attrs.media) : {}) }
+        // clone() drops undefined: a source without volume keyframes or muffle still replaces the target's.
+        if (attrs.media && !c.frozen) {
+          m.volumeKeyframes = attrs.media.volumeKeyframes ? clone(attrs.media.volumeKeyframes) : undefined
+          m.muffle = attrs.media.muffle
+        }
         // A speed curve is in SOURCE seconds of the clip it came from; it doesn't transfer.
         if (attrs.media && findClipSourceMismatch(c, m)) m.speedKeyframes = undefined
         return { ...m, duration: effectiveDuration(m) }
@@ -220,7 +247,7 @@ export function separateAudio(project: Project, clipId: string, newId: NewId): {
   if (!asset || !asset.hasAudio || asset.kind !== 'video' || clip.muted || clip.frozen) return null
   const start = clip.start
   const end = clip.start + clip.duration
-  const free = (t: Track) => t.type === 'audio' && t.clips.every((c) => c.start >= end - 1e-6 || c.start + c.duration <= start + 1e-6)
+  const free = (t: Track) => t.type === 'audio' && !t.locked && t.clips.every((c) => c.start >= end - 1e-6 || c.start + c.duration <= start + 1e-6)
   let tracks = project.tracks
   let target = tracks.find(free)
   if (!target) {
@@ -236,6 +263,7 @@ export function separateAudio(project: Project, clipId: string, newId: NewId): {
     transitionIn: undefined,
     effects: undefined,
     crop: undefined,
+    split: undefined,
     sourceOverride: undefined,
     groupId: undefined,
     transform: defaultTransform()
@@ -270,6 +298,7 @@ export function replaceClipMedia(project: Project, clipId: string, asset: MediaA
     reversed: isImage ? false : old.reversed,
     frozen: false,
     sourceOverride: undefined,
+    audioCleanup: undefined,
     crop: undefined,
     speed: isImage ? 1 : speed
   }

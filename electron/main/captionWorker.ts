@@ -10,13 +10,16 @@
  * that. The `_timestamped` export carries the cross-attention outputs needed for per-word times.
  *
  * Protocol (parentPort messages):
- *   in : { type: 'transcribe', id, samplesPath, language, cacheDir, model }  (samplesPath: raw f32le 16 kHz mono)
+ *   in : { type: 'transcribe', id, samplesPath, language, fallbackLanguage, cacheDir, model }  (samplesPath: raw f32le 16 kHz mono;
+ *        language 'auto' = detect it, using fallbackLanguage if the audio leaves it unclear)
  *   out: { type: 'progress', id, phase: 'download' | 'transcribe', ratio }
- *        { type: 'result', id, words: { text, start, end }[] }      (seconds into the samples)
+ *        { type: 'result', id, words: { text, start, end }[], detected? }  (seconds into the samples;
+ *        detected: { code, confidence, certain } when language was 'auto' and there was sound)
  *        { type: 'error', id, message }
  */
 import fs from 'node:fs/promises'
 import { ensureWhisperModel } from './whisperModel'
+import { SILENCE_PEAK, detectLanguage, whisperLanguageProbe, type DetectedLanguage, type WhisperPipeline } from './languageDetect'
 import { captionModel, type CaptionModel } from '@shared/captionModels'
 import { chunksToWords, spreadPhraseWords, wordAlignmentFailed, type AsrChunk, type CaptionWord } from '@shared/captions'
 
@@ -107,7 +110,21 @@ export function audioWindows(audio: Float32Array, windowS = WINDOW_S, searchS = 
   return out
 }
 
-async function transcribe(msg: { id: string; samplesPath: string; language: string; cacheDir: string; model?: string }) {
+type TranscribeMessage = { id: string; samplesPath: string; language: string; fallbackLanguage?: string; cacheDir: string; model?: string }
+
+/** The clip's language. A failure here only costs accuracy, so it never stops the captions. */
+async function detect(asr: Asr, audio: Float32Array, windows: [number, number][], fallback?: string): Promise<DetectedLanguage | null> {
+  try {
+    const { Tensor } = await import('@huggingface/transformers')
+    const found = await detectLanguage(audio, windows, whisperLanguageProbe(asr as unknown as WhisperPipeline, Tensor as never))
+    return found && !found.certain && fallback ? { ...found, code: fallback } : found
+  } catch (err) {
+    console.warn('[anycut] language detection failed, captions will assume English:', err)
+    return null
+  }
+}
+
+async function transcribe(msg: TranscribeMessage) {
   const progress = (phase: 'download' | 'transcribe', ratio: number) => port.postMessage({ type: 'progress', id: msg.id, phase, ratio })
   const asr = await loadAsr(msg.cacheDir, captionModel(msg.model), (r) => progress('download', r))
   const buf = await fs.readFile(msg.samplesPath)
@@ -116,15 +133,19 @@ async function transcribe(msg: { id: string; samplesPath: string; language: stri
   const audio = buf.byteOffset % 4 === 0 ? new Float32Array(buf.buffer, buf.byteOffset, n) : new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + n * 4))
   const words: CaptionWord[] = []
   const windows = audioWindows(audio)
+  const auto = !msg.language || msg.language === 'auto'
+  if (auto) progress('transcribe', 0)
+  const detected = auto ? await detect(asr, audio, windows, msg.fallbackLanguage) : null
+  const language = auto ? detected?.code : msg.language
   for (let i = 0; i < windows.length; i++) {
     const [s, e] = windows[i]
     progress('transcribe', i / windows.length)
     // Skip near-silent windows: Whisper hallucinates text ("Thank you.") on silence.
     let peak = 0
     for (let k = s; k < e; k++) peak = Math.max(peak, Math.abs(audio[k]))
-    if (peak < 0.01) continue
+    if (peak < SILENCE_PEAK) continue
     const slice = audio.subarray(s, e)
-    const opts = { task: 'transcribe', ...(msg.language && msg.language !== 'auto' ? { language: msg.language } : {}) }
+    const opts = { task: 'transcribe', ...(language ? { language } : {}) }
     const offset = s / SAMPLE_RATE
     const duration = (e - s) / SAMPLE_RATE
     const out = await asr(slice, { ...opts, return_timestamps: 'word' })
@@ -138,14 +159,14 @@ async function transcribe(msg: { id: string; samplesPath: string; language: stri
     }
   }
   progress('transcribe', 1)
-  return words
+  return { words, detected }
 }
 
 port.on('message', (e) => {
-  const msg = e.data as { type: string; id: string; samplesPath: string; language: string; cacheDir: string; model?: string }
+  const msg = e.data as TranscribeMessage & { type: string }
   if (msg.type !== 'transcribe') return
   transcribe(msg).then(
-    (words) => port.postMessage({ type: 'result', id: msg.id, words }),
+    ({ words, detected }) => port.postMessage({ type: 'result', id: msg.id, words, detected }),
     (err: unknown) => port.postMessage({ type: 'error', id: msg.id, message: err instanceof Error ? err.message : String(err) })
   )
 })

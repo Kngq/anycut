@@ -9,6 +9,7 @@ import { whisperModelReady } from './whisperModel'
 import type { CaptionProgress, CaptionResult, CaptionStatus } from '@shared/ipc'
 import { CAPTION_MODELS, captionModel } from '@shared/captionModels'
 import type { CaptionSource, CaptionWord } from '@shared/captions'
+import type { DetectedLanguage } from './languageDetect'
 
 /**
  * Local auto-captions, main-process side. For each clip to caption: ffmpeg extracts its trimmed
@@ -40,18 +41,19 @@ export async function captionStatus(): Promise<CaptionStatus> {
 // ---- Worker lifecycle: one long-lived worker keeps the model in memory between runs. ----
 
 let worker: UtilityProcess | null = null
-const pending = new Map<string, { resolve: (w: CaptionWord[]) => void; reject: (e: Error) => void; onProgress: (phase: 'download' | 'transcribe', r: number) => void }>()
+type Transcript = { words: CaptionWord[]; detected?: DetectedLanguage | null }
+const pending = new Map<string, { resolve: (t: Transcript) => void; reject: (e: Error) => void; onProgress: (phase: 'download' | 'transcribe', r: number) => void }>()
 
 function getWorker(): UtilityProcess {
   if (worker) return worker
   const w = utilityProcess.fork(path.join(__dirname, 'captionWorker.js'), [], { serviceName: 'anycut-captions' })
-  w.on('message', (msg: { type: string; id: string; phase?: 'download' | 'transcribe'; ratio?: number; words?: CaptionWord[]; message?: string }) => {
+  w.on('message', (msg: { type: string; id: string; phase?: 'download' | 'transcribe'; ratio?: number; words?: CaptionWord[]; detected?: DetectedLanguage | null; message?: string }) => {
     const job = pending.get(msg.id)
     if (!job) return
     if (msg.type === 'progress') job.onProgress(msg.phase!, msg.ratio ?? 0)
     else if (msg.type === 'result') {
       pending.delete(msg.id)
-      job.resolve(msg.words ?? [])
+      job.resolve({ words: msg.words ?? [], detected: msg.detected })
     } else if (msg.type === 'error') {
       pending.delete(msg.id)
       job.reject(new Error(msg.message))
@@ -112,7 +114,11 @@ export async function transcribeSources(sources: CaptionSource[], language: stri
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'anycut-captions-'))
   try {
     await fs.mkdir(cacheDir(), { recursive: true })
-    const results: { clipId: string; words: CaptionWord[] }[] = []
+    const results: NonNullable<CaptionResult['results']> = []
+    // Automatic detection: clips cut from one file share its language, so it is worked out once per
+    // file. A clip too short or noisy to tell takes the last language that was clear.
+    const languageOf = new Map<string, string>()
+    let lastClear: string | undefined
     for (let i = 0; i < sources.length; i++) {
       const src = sources[i]
       const base = { clipIndex: i, clipCount: sources.length }
@@ -121,11 +127,21 @@ export async function transcribeSources(sources: CaptionSource[], language: stri
       await extractSamples(src.path, src.from, src.to, samplesPath)
       if (cancelled) throw new Error('cancelled')
       const id = `job-${++jobCounter}`
-      const words = await new Promise<CaptionWord[]>((resolve, reject) => {
+      const known = language === 'auto' ? languageOf.get(src.path) : undefined
+      const { words, detected } = await new Promise<Transcript>((resolve, reject) => {
         pending.set(id, { resolve, reject, onProgress: (phase, ratio) => onProgress({ ...base, phase, ratio }) })
-        getWorker().postMessage({ type: 'transcribe', id, samplesPath, language, cacheDir: cacheDir(), model: captionModel(modelId).id })
+        getWorker().postMessage({ type: 'transcribe', id, samplesPath, language: known ?? language, fallbackLanguage: lastClear, cacheDir: cacheDir(), model: captionModel(modelId).id })
       })
-      results.push({ clipId: src.clipId, words: words.map((w) => ({ text: w.text, start: w.start + src.from, end: w.end + src.from })) })
+      if (detected?.certain) {
+        languageOf.set(src.path, detected.code)
+        lastClear = detected.code
+      }
+      const spoken = known ? { code: known, certain: true } : detected ? { code: detected.code, certain: detected.certain } : undefined
+      results.push({
+        clipId: src.clipId,
+        words: words.map((w) => ({ text: w.text, start: w.start + src.from, end: w.end + src.from })),
+        ...(spoken ? { detectedLanguage: spoken } : {})
+      })
       await fs.rm(samplesPath, { force: true })
     }
     return { ok: true, results }

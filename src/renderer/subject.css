@@ -1,0 +1,83 @@
+/* Click a subject: Inspector button and preview overlay. */
+.subject-note {
+  margin-bottom: 8px;
+  line-height: 1.45;
+}
+.subject-gap {
+  margin-bottom: 8px;
+}
+.subject-or {
+  margin: 14px 0 8px;
+}
+.subject-picker {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  cursor: crosshair;
+}
+.subject-picker.busy {
+  cursor: progress;
+}
+.subject-frame {
+  position: absolute;
+}
+.subject-frame > canvas,
+.subject-frame > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.subject-frame polygon {
+  fill: rgba(255, 255, 255, 0.12);
+  stroke: var(--accent);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+.subject-dot {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+.subject-dot.minus {
+  background: #e5484d;
+}
+.subject-bar {
+  position: absolute;
+  left: 50%;
+  /* Below the picture, over the play controls: it must not hide any of the subject. */
+  top: calc(100% + 4px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  cursor: default;
+}
+.subject-bar > .seg-control {
+  margin: 0;
+}
+.subject-bar > span {
+  padding: 0 6px;
+}
+.subject-bar button {
+  padding: 5px 10px;
+}
+.subject-bar .subject-close {
+  display: flex;
+  padding: 7px;
+  border: none;
+  background: transparent;
+  color: #fff;
+}

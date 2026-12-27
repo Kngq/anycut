@@ -1,6 +1,7 @@
 // Builds the native helpers (macOS only) with Apple's Vision framework:
 //   native/matte → native-bin/anycut-matte  (background removal)
 //   native/track → native-bin/anycut-track  (text motion tracking)
+//   native/subject → native-bin/anycut-subject  (click a subject to cut it out)
 // A no-op on other platforms, or for a helper whose binary is newer than its source. Runs as
 // part of `npm run build` / `npm run dev`; electron-builder ships native-bin/ on mac.
 import { execFileSync } from 'node:child_process'
@@ -13,7 +14,7 @@ if (process.platform !== 'darwin') process.exit(0)
 
 const mtime = (p) => (fs.existsSync(p) ? fs.statSync(p).mtimeMs : 0)
 const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
-for (const name of ['matte', 'track']) {
+for (const name of ['matte', 'track', 'subject']) {
   const src = path.join(root, `native/${name}/main.swift`)
   const out = path.join(root, `native-bin/anycut-${name}`)
   if (mtime(out) > mtime(src)) continue

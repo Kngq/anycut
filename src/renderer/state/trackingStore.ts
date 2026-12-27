@@ -2,7 +2,8 @@ import { create } from 'zustand'
 
 /** The box being placed on the preview for motion tracking, in canvas px (centre + size). */
 export interface TrackDraft {
-  textClipId: string
+  /** The text or image clip that will follow the box. */
+  clipId: string
   videoClipId: string
   cx: number
   cy: number

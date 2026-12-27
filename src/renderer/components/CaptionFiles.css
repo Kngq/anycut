@@ -1,0 +1,8 @@
+.caption-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.caption-files button {
+  flex: 1 1 auto;
+}

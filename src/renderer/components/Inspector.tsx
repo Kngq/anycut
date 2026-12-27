@@ -1,17 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
 import { captionTemplate } from '@shared/captionTemplates'
 import Slider from './Slider'
-import { canMergeWithNext, useProjectStore } from '../state/projectStore'
-import { useLayoutStore } from '../state/layoutStore'
+import { canHaveTransition, canMergeWithNext, isMainVideoTrack, useProjectStore } from '../state/projectStore'
+import { useInspectorRequest, useLayoutStore } from '../state/layoutStore'
+import AdjustPanel from './AdjustPanel'
 import BackgroundRemovalButton from './BackgroundRemovalButton'
+import { PersonInFrontButton } from './PersonInFrontButton'
 import SpeedPanel from './SpeedPanel'
 import MotionBlurSection from './MotionBlurSection'
+import ChromaKeySection from './ChromaKeySection'
+import MaskSection, { freshMask } from './MaskSection'
+import { DEFAULT_CHROMA_KEY } from '@shared/chromaKey'
+import { BLEND_MODES } from '@shared/blendModes'
+import AudioCleanupFields from './AudioCleanupFields'
+import MuffleFields from './MuffleFields'
+import StabilizeSection from './StabilizeSection'
 import { filterDef } from '@shared/filters'
 import { animationsOfKind, poseAt, type AnimationDef, type AnimationKind } from '@shared/animations'
+import { useTransformAtPlayhead, useVolumeAtPlayhead } from './KeyframeControls'
+import { setTransformValues, setVolumeValue } from '../state/keyframeStore'
+import type { TransformValues } from '@shared/keyframes'
 import StorageSection from './StorageSection'
 import TextAnimationPanel from './TextAnimationPanel'
-import TextTrackingPanel from './TextTrackingPanel'
+import TrackingPanel from './TrackingPanel'
 import { useCropEditor } from './CropDialog'
+import { SplitFields } from './SplitScreen'
 import {
   COLOR_SPACES,
   EFFECT_CATALOG,
@@ -21,9 +34,10 @@ import {
   effectCatalogEntry,
   isFullCrop,
   projectDuration,
+  type BlendMode,
   type ClipEffect,
   type ClipEffectType,
-  type ClipTransform,
+  type Clip,
   type ColorSpaceId,
   type MediaClip,
   type SpeedKeyframe,
@@ -112,71 +126,116 @@ function AxisField({ axis, value, onChange, unit }: { axis: string; value: numbe
 }
 
 /** Transform + Blend groups shared by text and media clips (both have `transform` on ClipBase).
- *  Static values only (no keyframe editor); touching a control drops any legacy keyframes so
- *  nothing keeps animating that the UI can't show. Position is shown the way CapCut shows it:
+ *  With keyframes the controls show the values at the playhead, and changing one updates (or
+ *  adds) the keyframe there. Position is shown the way CapCut shows it:
  *  pixels from the canvas centre, Y up. */
 function TransformSections({
-  transform,
-  onChange,
-  crop
+  clip,
+  placed,
+  crop,
+  blend
 }: {
-  transform: ClipTransform
-  onChange: (t: ClipTransform) => void
+  clip: Clip
+  /** On a split screen, which places the clip itself: only the Blend group shows. */
+  placed?: boolean
   /** Media clips only: the Crop row (opens the crop editor; reset when cropped). */
   crop?: { cropped: boolean; onEdit: () => void; onReset: () => void }
+  /** Overlay clips only: how the clip mixes with what's under it. */
+  blend?: { mode: BlendMode; onChange: (mode: BlendMode) => void }
 }) {
   const canvas = useProjectStore((s) => s.project.canvas)
-  const set = (patch: Partial<ClipTransform>) => onChange({ ...transform, ...patch, keyframes: undefined })
+  const transform = useTransformAtPlayhead(clip)
+  const set = (patch: Partial<TransformValues>) => setTransformValues(clip.id, patch)
   const pct = { format: (v: number) => String(Math.round(v * 100)), parse: (s: string) => Number(s) / 100, unit: '%' }
-  const rotation = transform.rotation ?? 0
+  // Keyframed spins can pass a full turn; the slider shows the angle within one.
+  const rotation = ((transform.rotation % 360) + 360) % 360
+  const keyed = !!clip.transform.keyframes?.length
+  // Stay on the same turn, so moving the slider a little is never a near-full spin.
+  const setRotation = (v: number) => set({ rotation: keyed ? v + 360 * Math.round((transform.rotation - v) / 360) : v })
   return (
     <>
-      <Section title="Transform" action={<ResetButton title="Reset transform" onClick={() => set({ x: 0.5, y: 0.5, scale: 1, rotation: 0 })} />}>
-        <div className="field-row prop-row">
-          <label>Scale</label>
-          <Slider min={0.1} max={4} step={0.01} value={transform.scale} onChange={(v) => set({ scale: v })} valueBox={pct} />
-        </div>
-        <div className="field-row prop-row">
-          <label>Position</label>
-          <div className="axis-pair">
-            <AxisField axis="X" value={(transform.x - 0.5) * canvas.width} onChange={(v) => set({ x: 0.5 + v / canvas.width })} />
-            <AxisField axis="Y" value={(0.5 - transform.y) * canvas.height} onChange={(v) => set({ y: 0.5 - v / canvas.height })} />
-          </div>
-        </div>
-        <div className="field-row prop-row">
-          <label>Rotate</label>
-          <Slider
-            min={-180}
-            max={180}
-            step={1}
-            value={rotation > 180 ? rotation - 360 : rotation}
-            onChange={(v) => set({ rotation: Math.round(v) })}
-            valueBox={{ format: (v) => String(Math.round(v)), unit: '°' }}
-          />
-        </div>
-        {crop && (
+      {!placed && (
+        <Section title="Transform" action={<ResetButton title="Reset transform" onClick={() => set({ x: 0.5, y: 0.5, scale: 1, rotation: 0 })} />}>
           <div className="field-row prop-row">
-            <label>Crop</label>
-            <div className="insp-crop-row">
-              <button className="insp-crop-btn" onClick={crop.onEdit} title="Open the crop editor">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M4 1.5V12h10.5" />
-                  <path d="M1.5 4H12v10.5" />
-                </svg>
-                {crop.cropped ? 'Edit crop' : 'Crop'}
-              </button>
-              {crop.cropped && <ResetButton title="Reset crop" onClick={crop.onReset} />}
+            <label>Scale</label>
+            <Slider min={0.1} max={4} step={0.01} value={transform.scale} onChange={(v) => set({ scale: v })} valueBox={pct} />
+          </div>
+          <div className="field-row prop-row">
+            <label>Position</label>
+            <div className="axis-pair">
+              <AxisField axis="X" value={(transform.x - 0.5) * canvas.width} onChange={(v) => set({ x: 0.5 + v / canvas.width })} />
+              <AxisField axis="Y" value={(0.5 - transform.y) * canvas.height} onChange={(v) => set({ y: 0.5 - v / canvas.height })} />
             </div>
           </div>
+          <div className="field-row prop-row">
+            <label>Rotate</label>
+            <Slider
+              min={-180}
+              max={180}
+              step={1}
+              value={rotation > 180 ? rotation - 360 : rotation}
+              onChange={(v) => setRotation(Math.round(v))}
+              valueBox={{ format: (v) => String(Math.round(v)), unit: '°' }}
+            />
+          </div>
+          {crop && (
+            <div className="field-row prop-row">
+              <label>Crop</label>
+              <div className="insp-crop-row">
+                <button className="insp-crop-btn" onClick={crop.onEdit} title="Open the crop editor">
+                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M4 1.5V12h10.5" />
+                    <path d="M1.5 4H12v10.5" />
+                  </svg>
+                  {crop.cropped ? 'Edit crop' : 'Crop'}
+                </button>
+                {crop.cropped && <ResetButton title="Reset crop" onClick={crop.onReset} />}
+              </div>
+            </div>
+          )}
+        </Section>
+      )}
+      <Section
+        title="Blend"
+        action={
+          <ResetButton
+            title={blend ? 'Reset blend mode and opacity' : 'Reset opacity'}
+            onClick={() => {
+              if (blend && blend.mode !== 'normal') blend.onChange('normal')
+              set({ opacity: 1 })
+            }}
+          />
+        }
+      >
+        {blend && (
+          <div className="field-row prop-row">
+            <label>Mode</label>
+            <select value={blend.mode} title="How this clip mixes with the picture under it" onChange={(e) => blend.onChange(e.target.value as BlendMode)}>
+              {BLEND_MODES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
-      </Section>
-      <Section title="Blend" action={<ResetButton title="Reset opacity" onClick={() => set({ opacity: 1 })} />}>
         <div className="field-row prop-row">
           <label>Opacity</label>
           <Slider min={0} max={1} step={0.01} value={transform.opacity} onChange={(v) => set({ opacity: v })} valueBox={pct} />
         </div>
       </Section>
     </>
+  )
+}
+
+/** The Volume row: the volume at the playhead, with its own keyframes. */
+function VolumeRow({ clip }: { clip: MediaClip }) {
+  const volume = useVolumeAtPlayhead(clip)
+  return (
+    <div className="field-row prop-row">
+      <label>Volume</label>
+      <Slider min={0} max={2} step={0.01} value={volume} onChange={(v) => setVolumeValue(clip.id, v)} valueBox={{ format: (v) => String(Math.round(v * 100)), parse: (s) => Number(s) / 100, unit: '%' }} />
+    </div>
   )
 }
 
@@ -294,11 +353,13 @@ function AnimationPanel({ clip }: { clip: MediaClip }) {
  *  button and one slider per catalog param. Mirrors TransformFields' shape. The rendering math
  *  lives in shared/effects.ts (preview) and ffmpegGraph.ts (export). */
 function EffectFields({
+  clipId,
   effects,
   onAdd,
   onRemove,
   onParam
 }: {
+  clipId: string
   effects: ClipEffect[]
   onAdd: (type: ClipEffectType) => void
   onRemove: (effectId: string) => void
@@ -318,7 +379,26 @@ function EffectFields({
               </button>
             </div>
             {entry?.params.map((p) => {
+              if (p.shuffle)
+                return (
+                  <button key={p.key} style={{ width: '100%', marginTop: 3 }} title={`Try another random ${p.label.toLowerCase()}`} onClick={() => onParam(effect.id, p.key, Math.floor(p.min + Math.random() * (p.max - p.min + 1)))}>
+                    Shuffle
+                  </button>
+                )
               const value = typeof effect.params[p.key] === 'number' ? effect.params[p.key] : p.default
+              if (p.options)
+                return (
+                  <div key={p.key} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
+                    <span style={{ flex: '0 0 96px', fontSize: 11, color: 'var(--text-dim)' }}>{p.label}</span>
+                    <div className="seg-control" role="radiogroup" aria-label={p.label} style={{ flex: 1 }}>
+                      {p.options.map((option, i) => (
+                        <button key={option} role="radio" aria-checked={value === p.min + i} className={value === p.min + i ? 'active' : ''} onClick={() => onParam(effect.id, p.key, p.min + i)}>
+                          {option}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )
               return (
                 <div key={p.key} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
                   <span style={{ flex: '0 0 96px', fontSize: 11, color: 'var(--text-dim)' }}>{p.label}</span>
@@ -326,6 +406,7 @@ function EffectFields({
                 </div>
               )
             })}
+            {effect.type === 'pixelStretch' && <PersonInFrontButton clipId={clipId} effect={effect.type} />}
           </div>
         )
       })}
@@ -360,7 +441,11 @@ export default function Inspector() {
   const selectedClipId = useProjectStore((s) => s.selectedClipId)
   const useProxies = useLayoutStore((s) => s.useProxies)
   const setUseProxies = useLayoutStore((s) => s.setUseProxies)
-  const [tab, setTab] = useState<'video' | 'speed' | 'animation'>('video')
+  const [tab, setTab] = useState<'video' | 'speed' | 'animation' | 'adjust' | 'tracking'>('video')
+  const inspectorRequest = useInspectorRequest((s) => s.request)
+  useEffect(() => {
+    if (inspectorRequest) setTab(inspectorRequest.tab)
+  }, [inspectorRequest])
   const [textTab, setTextTab] = useState<'text' | 'animation' | 'tracking'>('text')
   const effectFocus = useProjectStore((s) => s.effectFocus)
 
@@ -394,10 +479,10 @@ export default function Inspector() {
   const setClipSpeed = useProjectStore((s) => s.setClipSpeed)
   const setClipSpeedKeyframes = useProjectStore((s) => s.setClipSpeedKeyframes)
   const setClipReversed = useProjectStore((s) => s.setClipReversed)
-  const setClipTransform = useProjectStore((s) => s.setClipTransform)
   const setClipCrop = useProjectStore((s) => s.setClipCrop)
   const setColorSpace = useProjectStore((s) => s.setColorSpace)
   const setClipFilter = useProjectStore((s) => s.setClipFilter)
+  const setClipLook = useProjectStore((s) => s.setClipLook)
 
   let found: { track: typeof project.tracks[number]; clip: typeof project.tracks[number]['clips'][number]; index: number } | null = null
   for (const track of project.tracks) {
@@ -458,24 +543,36 @@ export default function Inspector() {
   }
 
   const { track, clip, index } = found
-  const firstVideoTrack = project.tracks.find((t) => t.type === 'video')
-  const canHaveTransition = track.type === 'video' && track.id === firstVideoTrack?.id && index > 0
+  const showTransition = canHaveTransition(project, clip.id)
   const canMerge = clip.kind === 'media' && canMergeWithNext(project, clip.id)
+  const isOverlay = track.type === 'video' && !isMainVideoTrack(project, track.id)
   // Tabs only apply to media clips ON A VIDEO TRACK (they have speed + animation to adjust).
   // Audio clips show their single volume/mute editor; text clips show the text editor.
   const showTabs = clip.kind === 'media' && track.type === 'video'
-  const showVideoTab = !showTabs || tab === 'video'
-  const showSpeedTab = showTabs && tab === 'speed'
-  const showAnimationTab = showTabs && tab === 'animation'
   const asset = clip.kind === 'media' ? project.assets.find((a) => a.id === clip.assetId) : undefined
+  // Motion tracking for images (text has its own Tracking tab below).
+  const canTrack = showTabs && asset?.kind === 'image'
+  // A tab the selected clip doesn't have (e.g. Tracking on a video) falls back to Video.
+  const activeTab = (tab === 'tracking' && !canTrack) || (tab === 'adjust' && asset?.kind === 'audio') ? 'video' : tab
+  const showVideoTab = !showTabs || activeTab === 'video'
+  const showSpeedTab = showTabs && activeTab === 'speed'
+  const showAnimationTab = showTabs && activeTab === 'animation'
+  const showAdjustTab = showTabs && activeTab === 'adjust'
+  const showTrackingTab = canTrack && activeTab === 'tracking'
 
   return (
     <div className="panel inspector clip-inspector">
       {showTabs && (
         <div className="inspector-tabs">
-          <button className={`inspector-tab ${tab === 'video' ? 'active' : ''}`} onClick={() => setTab('video')}>Video</button>
+          <button className={`inspector-tab ${activeTab === 'video' ? 'active' : ''}`} onClick={() => setTab('video')}>Video</button>
           <button className={`inspector-tab ${tab === 'speed' ? 'active' : ''}`} onClick={() => setTab('speed')}>Speed</button>
           <button className={`inspector-tab ${tab === 'animation' ? 'active' : ''}`} onClick={() => setTab('animation')}>Animation</button>
+          {asset?.kind !== 'audio' && (
+            <button className={`inspector-tab ${tab === 'adjust' ? 'active' : ''}`} onClick={() => setTab('adjust')}>Adjust</button>
+          )}
+          {canTrack && (
+            <button className={`inspector-tab ${tab === 'tracking' ? 'active' : ''}`} onClick={() => setTab('tracking')}>Tracking</button>
+          )}
         </div>
       )}
 
@@ -487,7 +584,8 @@ export default function Inspector() {
         </div>
       )}
       {clip.kind === 'text' && textTab === 'animation' && <TextAnimationPanel key={clip.id} clip={clip} />}
-      {clip.kind === 'text' && textTab === 'tracking' && <TextTrackingPanel key={clip.id} clip={clip} />}
+      {clip.kind === 'text' && textTab === 'tracking' && <TrackingPanel key={clip.id} clip={clip} />}
+      {showTrackingTab && clip.kind === 'media' && <TrackingPanel key={clip.id} clip={clip} />}
 
       {clip.kind === 'text' && textTab === 'text' && (
         <>
@@ -598,7 +696,7 @@ export default function Inspector() {
               </div>
             )}
           </Section>
-          <TransformSections transform={clip.transform} onChange={(t) => updateTextClip(clip.id, { transform: t })} />
+          <TransformSections clip={clip} />
         </>
       )}
 
@@ -606,11 +704,26 @@ export default function Inspector() {
         <>
           {track.type === 'video' && asset?.kind !== 'audio' && (
             <>
+              {clip.split && (
+                <Section title="Split screen">
+                  <SplitFields split={clip.split} />
+                </Section>
+              )}
               <TransformSections
-                transform={clip.transform}
-                onChange={(t) => setClipTransform(clip.id, t)}
+                clip={clip}
+                placed={!!clip.split}
                 crop={{ cropped: !isFullCrop(clip.crop), onEdit: () => useCropEditor.getState().open(clip.id), onReset: () => setClipCrop(clip.id, undefined) }}
+                blend={isOverlay ? { mode: clip.blendMode ?? 'normal', onChange: (m) => setClipLook(clip.id, { blendMode: m === 'normal' ? undefined : m }) } : undefined}
               />
+              <Section title="Mask" action={clip.mask && <ResetButton title="Reset mask" onClick={() => setClipLook(clip.id, { mask: freshMask(clip.mask!.shape, clip, asset) })} />}>
+                <MaskSection clip={clip} asset={asset} />
+              </Section>
+              <Section
+                title="Green screen"
+                action={clip.chromaKey && <ResetButton title="Reset green screen" onClick={() => setClipLook(clip.id, { chromaKey: DEFAULT_CHROMA_KEY })} />}
+              >
+                <ChromaKeySection clip={clip} />
+              </Section>
               {clip.filter && filterDef(clip.filter.id) && (
                 <Section
                   title="Filter"
@@ -633,6 +746,11 @@ export default function Inspector() {
                   </div>
                 </Section>
               )}
+              {asset?.kind === 'video' && (
+                <Section title="Stabilize">
+                  <StabilizeSection clip={clip} assetPath={asset.path} />
+                </Section>
+              )}
               {asset && (
                 <Section title="Motion blur">
                   <MotionBlurSection clip={clip} assetPath={asset.path} />
@@ -641,10 +759,7 @@ export default function Inspector() {
             </>
           )}
           <Section title="Audio">
-            <div className="field-row prop-row">
-              <label>Volume</label>
-              <Slider min={0} max={2} step={0.01} value={clip.volume} onChange={(v) => updateMediaClipProps(clip.id, { volume: v })} valueBox={{ format: (v) => String(Math.round(v * 100)), parse: (s) => Number(s) / 100, unit: '%' }} />
-            </div>
+            <VolumeRow clip={clip} />
             <div className="field-row prop-row">
               <label>Mute</label>
               <div>
@@ -653,10 +768,13 @@ export default function Inspector() {
                 </button>
               </div>
             </div>
+            {asset?.hasAudio && <MuffleFields clip={clip} />}
+            {asset?.hasAudio && <AudioCleanupFields key={clip.id} clip={clip} />}
           </Section>
           {track.type === 'video' && (
             <Section title="Effects">
               <EffectFields
+                clipId={clip.id}
                 effects={clip.effects ?? []}
                 onAdd={(type) => addClipEffect(clip.id, type)}
                 onRemove={(effectId) => removeClipEffect(clip.id, effectId)}
@@ -672,6 +790,18 @@ export default function Inspector() {
         </>
       )}
 
+      {clip.kind === 'effect' && (
+        <Section title="Effects on everything below">
+          <EffectFields
+            clipId={clip.id}
+            effects={clip.effects ?? []}
+            onAdd={(type) => addClipEffect(clip.id, type)}
+            onRemove={(effectId) => removeClipEffect(clip.id, effectId)}
+            onParam={(effectId, key, value) => updateClipEffectParam(clip.id, effectId, key, value)}
+          />
+        </Section>
+      )}
+
       {track.type === 'video' && clip.kind === 'media' && showSpeedTab && (
         <SpeedPanel
           clip={clip}
@@ -683,8 +813,9 @@ export default function Inspector() {
       )}
 
       {clip.kind === 'media' && showAnimationTab && <AnimationPanel clip={clip} />}
+      {clip.kind === 'media' && showAdjustTab && <AdjustPanel key={clip.id} clip={clip} />}
 
-      {canHaveTransition && showVideoTab && (
+      {showTransition && showVideoTab && (
         <Section title="Transition">
           <div className="field-row prop-row">
             <label>Duration</label>

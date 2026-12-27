@@ -1,3 +1,4 @@
+import { isMagneticTrack } from './mainTrack'
 import type { MediaAsset, Project, Track } from './types'
 
 /**
@@ -28,11 +29,17 @@ export function dropDurationFor(asset: MediaAsset): number {
   return asset.kind === 'image' ? 5 : asset.duration
 }
 
-/** The track a dropped asset lands on: the hovered one if its type fits, else the first that does. */
+/** The track a dropped asset lands on: the hovered one if its type fits, else the first unlocked
+ *  one that does. A locked track is only returned when nothing else fits. */
 export function trackForAsset(project: Project, asset: MediaAsset, hoveredTrackId: string): Track | undefined {
   const wanted = asset.kind === 'audio' ? 'audio' : 'video'
   const hovered = project.tracks.find((t) => t.id === hoveredTrackId)
-  return hovered?.type === wanted ? hovered : project.tracks.find((t) => t.type === wanted)
+  return hovered?.type === wanted ? hovered : firstTrackFor(project, wanted)
+}
+
+/** The first track of a type, preferring one that isn't locked. */
+export function firstTrackFor(project: Project, type: Track['type']): Track | undefined {
+  return project.tracks.find((t) => t.type === type && !t.locked) ?? project.tracks.find((t) => t.type === type)
 }
 
 export function resolveMediaDrop(
@@ -44,7 +51,7 @@ export function resolveMediaDrop(
   if (!track) return null
   const duration = dropDurationFor(asset)
 
-  if (track.type === 'video' && project.tracks.find((t) => t.type === 'video')?.id === track.id) {
+  if (isMagneticTrack(project, track.id)) {
     // The main video track stays gap-free (CapCut's main-track magnet). The drop inserts before the first
     // clip whose midpoint is past the pointer, which is the same rule addMediaClipToTrack uses.
     // So the ghost sits exactly at that cut.
@@ -62,7 +69,7 @@ export function resolveMediaDrop(
 }
 
 /** Snaps a free-track clip spanning [start, start+duration) so its start or end edge lands on the
- *  nearest clip edge (any track, except `ignoreClipId`), the playhead or 0, within MEDIA_SNAP_PX.
+ *  nearest clip edge (any track, except the clips in `ignore`: the dragged one and any moving with it), the playhead or 0, within MEDIA_SNAP_PX.
  *  Shared by bin drops and dragging an existing clip along a free track. */
 export function snapFreeStart(
   project: Project,
@@ -70,11 +77,12 @@ export function snapFreeStart(
   duration: number,
   pxPerSecond: number,
   playhead: number,
-  ignoreClipId?: string
+  ignore: readonly string[] = []
 ): { start: number; snapTime: number | null; snapKind: 'playhead' | 'edge' | null } {
   let start = Math.max(0, time)
   const targets: { t: number; kind: 'playhead' | 'edge' }[] = [{ t: 0, kind: 'edge' }, { t: playhead, kind: 'playhead' }]
-  for (const t of project.tracks) for (const c of t.clips) if (c.id !== ignoreClipId) targets.push({ t: c.start, kind: 'edge' }, { t: c.start + c.duration, kind: 'edge' })
+  for (const t of project.tracks) for (const c of t.clips) if (!ignore.includes(c.id)) targets.push({ t: c.start, kind: 'edge' }, { t: c.start + c.duration, kind: 'edge' })
+  for (const m of project.markers ?? []) targets.push({ t: m.time, kind: 'edge' })
   const at = { pxPerSecond }
 
   const radius = MEDIA_SNAP_PX / Math.max(at.pxPerSecond, 1e-6)

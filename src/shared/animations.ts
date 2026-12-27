@@ -16,6 +16,7 @@
  */
 import type { ClipAnimations, ClipTransform, MediaClip, TransformKeyframe } from './types'
 import { interpolateTransform } from './types'
+import { easedSampleTimes } from './keyframes'
 
 export type AnimationKind = 'in' | 'out' | 'combo'
 
@@ -282,6 +283,7 @@ export function animatedTransform(clip: Pick<MediaClip, 'animations' | 'duration
     if (w.end < D) times.add(r6(Math.min(D, w.end + 1e-3)))
   }
   for (const k of clip.transform.keyframes ?? []) if (k.time >= 0 && k.time <= D) times.add(r6(k.time))
+  for (const t of easedSampleTimes(clip.transform.keyframes, D)) times.add(r6(t))
   const keyframes: TransformKeyframe[] = [...times]
     .sort((a, b) => a - b)
     .map((time) => {
@@ -292,7 +294,8 @@ export function animatedTransform(clip: Pick<MediaClip, 'animations' | 'duration
         x: r6(base.x + a.dx),
         y: r6(base.y + a.dy),
         scale: r6(Math.max(0.02, base.scale * a.scale)),
-        opacity: r6(clamp01(base.opacity * a.opacity))
+        opacity: r6(clamp01(base.opacity * a.opacity)),
+        ...(base.rotation !== undefined ? { rotation: r6(base.rotation) } : {})
       }
     })
   return { ...clip.transform, keyframes }

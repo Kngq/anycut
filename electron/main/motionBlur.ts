@@ -179,15 +179,16 @@ async function bake(
 }
 
 /** Runs ffmpeg with `-progress pipe:1`, reporting output time (s) and frame count; tracked for cancel. */
-function runFfmpeg(
+export function runFfmpeg(
   job: { cancelled: boolean; procs: Set<ChildProcess> },
   args: string[],
   onTime?: (sec: number) => void,
-  onFrame?: (n: number) => void
+  onFrame?: (n: number) => void,
+  cwd?: string
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     if (job.cancelled) return reject(new Error(CANCELLED))
-    const proc = spawn(ffmpegPath as string, ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const proc = spawn(ffmpegPath as string, ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', ...args], { stdio: ['ignore', 'pipe', 'pipe'], cwd })
     job.procs.add(proc)
     let stderr = ''
     proc.stderr!.on('data', (c) => (stderr = (stderr + c).slice(-2000)))
@@ -211,7 +212,7 @@ function runFfmpeg(
 }
 
 /** Display size (rotation applied, as ffmpeg autorotates), frame rate, alpha, audio codec, colour tags. */
-function sourceInfo(filePath: string): Promise<SourceInfo | null> {
+export function sourceInfo(filePath: string): Promise<SourceInfo | null> {
   return new Promise((resolve) => {
     const proc = spawn(ffprobePath, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', filePath])
     let out = ''

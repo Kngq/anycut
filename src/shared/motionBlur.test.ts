@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   blurKernel,
   compositeFilter,
-  motionBlurInput,
   normalizeSettings,
   paddingFrames,
   parseProgressSeconds,
@@ -110,12 +109,6 @@ describe('override helpers', () => {
   it('lists every referenced file including the base bake', () => {
     expect(sourceOverrideFiles(mb)).toEqual(['/c/b.mov', '/c/b.webm', '/c/m.mov', '/c/m.webm'])
     expect(sourceOverrideFiles(undefined)).toEqual([])
-  })
-  it('bakes on the layer under an existing motion blur, else the current override, else the asset', () => {
-    expect(motionBlurInput(undefined, '/a.mp4')).toEqual({ path: '/a.mp4', base: undefined })
-    expect(motionBlurInput(bg, '/a.mp4')).toEqual({ path: '/c/m.mov', base: bg })
-    expect(motionBlurInput(mb, '/a.mp4')).toEqual({ path: '/c/m.mov', base: bg })
-    expect(motionBlurInput({ ...mb, motionBlur: base }, '/a.mp4').path).toBe('/a.mp4')
   })
   it('parses ffmpeg -progress output time', () => {
     expect(parseProgressSeconds('frame=10\nout_time_us=1500000\nout_time_ms=2000000\n')).toBe(2)
