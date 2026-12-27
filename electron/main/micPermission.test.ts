@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { allowRequest, isAppPage } from './micPermission'
 
 const dev = { devServerUrl: 'http://localhost:5173/', indexFile: '/app/dist/index.html' }
-const built = { indexFile: '/Applications/any cut.app/dist/index.html' }
+// resolve() adds the drive letter on Windows, as the app's own path has.
+const built = { indexFile: path.resolve('/Applications/any cut.app/dist/index.html') }
 const builtUrl = pathToFileURL(built.indexFile).href
 
 describe('microphone permission', () => {
