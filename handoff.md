@@ -852,7 +852,7 @@ Measured in the app (1080p, GOP 250): reversed 43% → 0% black frames, curve 7%
 ## Export tests (2026-12-26)
 - `npm run test:export` runs every `scripts/testExport*.ts` plus `testStabilize.ts` (`scripts/runExportTests.mjs`) and exits 1 if any fails. Name a new script `testExport*.ts` and it's included. Add words to pick some (`-- Speed Tracks`), `--jobs 1` to go easier on the computer, and set `FFMPEG_BIN` to try another ffmpeg.
 - Tests with text pass a PNG sequence as `textOverlay`, as the app does. Don't rely on `drawtext`: the Linux ffmpeg lacks it.
-- The bundled ffmpeg differs per platform (Mac 9.1 without vidstab, Linux 7.0.2, Windows 6.1.1), so a pass on one isn't a pass on all. `release.yml` is meant to run the tests on each OS after `fetchFfmpeg.mjs`, before packaging.
+- The bundled ffmpeg differs per platform (Mac 9.1 without vidstab, Linux 9.1 with it, Windows 6.1.1; Linux was 7.0.2 up to v0.1.4), so a pass on one isn't a pass on all. `release.yml` is meant to run the tests on each OS after `fetchFfmpeg.mjs`, before packaging.
 
 ## Click a subject (2026-12-26)
 A simple take on DaVinci Resolve's Magic Mask, in the Inspector under Remove background. macOS 15+ only
