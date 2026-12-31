@@ -164,6 +164,8 @@ interface ProjectState {
   addEffectLayer: (type: ClipEffectType, place: EffectLayerPlace) => void
   /** Removes one effect instance by its id. */
   removeClipEffect: (clipId: string, effectId: string) => void
+  /** Switches one effect on or off, or all of the clip's at once (`effectId` null). */
+  setClipEffectEnabled: (clipId: string, effectId: string | null, enabled: boolean) => void
   /** Patches one numeric param of one effect instance. */
   updateClipEffectParam: (clipId: string, effectId: string, key: string, value: number) => void
   /** Lays `cutout`, the person cut out of clip `sourceId`, over the effect on `clipId`
@@ -1071,7 +1073,7 @@ export const useProjectStore = create<ProjectState>((rawSet, get) => {
       const effect = newEffect(type)
       const project = updateTrack(s.project, found.track.id, (t) => ({
         ...t,
-        clips: t.clips.map((c) => (c.id === clipId ? ({ ...c, effects: [...(c.effects ?? []), effect] } as Clip) : c))
+        clips: t.clips.map((c) => (c.id === clipId ? ({ ...c, effects: [...(c.effects ?? []), effect], effectsDisabled: undefined } as Clip) : c))
       }))
       return { project, dirty: true, ...recordPast(s) }
     }),
@@ -1105,7 +1107,23 @@ export const useProjectStore = create<ProjectState>((rawSet, get) => {
           if (c.id !== clipId) return c
           const effects = (c.effects ?? []).filter((e) => e.id !== effectId)
           // Drop the array entirely when empty so serialized projects stay minimal.
-          return { ...c, effects: effects.length > 0 ? effects : undefined } as Clip
+          return { ...c, effects: effects.length > 0 ? effects : undefined, effectsDisabled: effects.length > 0 ? c.effectsDisabled : undefined } as Clip
+        })
+      }))
+      return { project, dirty: true, ...recordPast(s) }
+    }),
+
+  setClipEffectEnabled: (clipId, effectId, enabled) =>
+    set((s) => {
+      const found = findClip(s.project, clipId)
+      if (!found) return {}
+      const disabled = enabled ? undefined : true
+      const project = updateTrack(s.project, found.track.id, (t) => ({
+        ...t,
+        clips: t.clips.map((c) => {
+          if (c.id !== clipId) return c
+          if (effectId === null) return { ...c, effectsDisabled: disabled } as Clip
+          return { ...c, effects: c.effects?.map((e) => (e.id === effectId ? { ...e, disabled } : e)) } as Clip
         })
       }))
       return { project, dirty: true, ...recordPast(s) }

@@ -320,6 +320,8 @@ export interface ClipEffect {
   type: ClipEffectType
   /** Flat numeric parameter bag; valid keys per type are documented in EFFECT_CATALOG. */
   params: Record<string, number>
+  /** Switched off in the Inspector's list: stays there with its settings, but isn't rendered. */
+  disabled?: boolean
 }
 
 export interface EffectParamSpec {
@@ -465,6 +467,14 @@ export function createEffect(type: ClipEffectType, id: string): ClipEffect {
   return { id, type, params }
 }
 
+/** The effects of a clip that are switched on. Everything that draws or exports them goes through this. */
+export function activeEffects(clip: { effects?: ClipEffect[]; effectsDisabled?: boolean }): ClipEffect[] | undefined {
+  if (clip.effectsDisabled) return undefined
+  if (!clip.effects?.some((e) => e.disabled)) return clip.effects
+  const on = clip.effects.filter((e) => !e.disabled)
+  return on.length > 0 ? on : undefined
+}
+
 /** Reads an effect param with a catalog default fallback, so rendering code never has to
  *  guard against a missing/partial param bag. */
 export function effectParam(effect: ClipEffect, key: string): number {
@@ -511,6 +521,8 @@ interface ClipBase {
   /** Per-clip visual effects, applied in order (preview + export). Optional/absent means none;
    *  omitted entirely from serialized projects when empty, so old `.fcproj` files round-trip. */
   effects?: ClipEffect[]
+  /** All of the clip's effects switched off at once; each keeps its own switch for when they return. */
+  effectsDisabled?: boolean
   /** "Deactivate clip": kept on the timeline (dimmed) but skipped by preview and export. A
    *  deactivated main-track clip leaves black in its slot so later clips keep their timing. */
   disabled?: boolean

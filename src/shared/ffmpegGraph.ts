@@ -1,4 +1,4 @@
-import { projectDuration, clipAudioFades, clipSpeedSegments, fontCatalogEntry, HOLD_SLACK, isFullCrop, resolveSourceOverridesWithAudio, type Clip, type ClipTransform, type EffectClip, type ExportSettings, type KeyframeEasing, type MediaAsset, type MediaClip, type Project, type ProjectCanvas, type Track } from './types'
+import { activeEffects, projectDuration, clipAudioFades, clipSpeedSegments, fontCatalogEntry, HOLD_SLACK, isFullCrop, resolveSourceOverridesWithAudio, type Clip, type ClipTransform, type EffectClip, type ExportSettings, type KeyframeEasing, type MediaAsset, type MediaClip, type Project, type ProjectCanvas, type Track } from './types'
 import { pictureTracks } from './effectLayers'
 import { animatedTransform } from './animations'
 import { trackedTransform } from './tracking'
@@ -240,6 +240,8 @@ export function buildFfmpegPlan(
       return {
         ...t,
         clips: clips
+          // Effects switched off in the Inspector are gone before anything below looks for them.
+          .map((c) => (c.effects ? { ...c, effects: activeEffects(c) } : c))
           .map((c) =>
             c.kind !== 'media' ? c : c.tracking ? { ...c, transform: trackedTransform(resolved.project, c) } : c.animations ? { ...c, transform: animatedTransform(c) } : c
           )

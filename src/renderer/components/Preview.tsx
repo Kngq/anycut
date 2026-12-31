@@ -9,7 +9,7 @@ import { getParsedLut } from '../state/lutStore'
 import { useProjectStore } from '../state/projectStore'
 import type { Clip, ClipTransform, MediaAsset, MediaClip, Project, Track } from '@shared/types'
 import { clipVolumeAt, editTransformAt, transformAt } from '@shared/keyframes'
-import { clipAudioFadeGain, clipFadeGain, clipSpeedAt, interpolateTransform, isFullCrop, projectDuration, sourceTimeFor, stretchOf, formatMMSS } from '@shared/types'
+import { activeEffects, clipAudioFadeGain, clipFadeGain, clipSpeedAt, interpolateTransform, isFullCrop, projectDuration, sourceTimeFor, stretchOf, formatMMSS } from '@shared/types'
 import { applyPostEffects, effectGeometry } from '@shared/effects'
 import { choppyEffect, choppyHeldFrame, choppySmearFrames } from '@shared/choppy'
 import { choppyFrame } from '../choppyFrames'
@@ -1270,7 +1270,7 @@ export default function Preview() {
 
     for (const track of pictureTracks(project.tracks)) {
       if (track.type === 'effect') {
-        for (const layer of activeEffectClips(track, t)) applyEffectLayer(ctx, width, height, layer.effects, t - layer.start, layer.duration, { id: layer.id, fps: project.canvas.fps, playing: state.isPlaying })
+        for (const layer of activeEffectClips(track, t)) applyEffectLayer(ctx, width, height, activeEffects(layer), t - layer.start, layer.duration, { id: layer.id, fps: project.canvas.fps, playing: state.isPlaying })
         continue
       }
       const { items: active, transition: activeTransition } = findActiveMedia(track, assetById, t)
@@ -1289,7 +1289,8 @@ export default function Preview() {
         // same ones export plays.
         // Choppy shutter: the picture stays on an earlier frame, with its effects (and on the main
         // track its movement) as they were then, like export.
-        const choppy = picking === clip.id ? undefined : choppyEffect(clip.effects)
+        const effects = activeEffects(clip)
+        const choppy = picking === clip.id ? undefined : choppyEffect(effects)
         const { fps } = project.canvas
         const clipFrame = Math.floor(localT * fps + 1e-3)
         const heldFrame = choppy ? choppyHeldFrame(choppy, clipFrame, fps) : clipFrame
@@ -1306,14 +1307,14 @@ export default function Preview() {
         const draw = (frame: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement) =>
           plain
             ? drawContain(target, frame, width, height, finalAlpha, tf, undefined, localT, clip.duration, clip.crop)
-            : drawContain(target, frame, width, height, finalAlpha, tf, clip.effects, pictureT, clip.duration, clip.crop, clip.filter, clip.adjust, clipLook(clip, asset, track.id !== mainTrackId))
+            : drawContain(target, frame, width, height, finalAlpha, tf, effects, pictureT, clip.duration, clip.crop, clip.filter, clip.adjust, clipLook(clip, asset, track.id !== mainTrackId))
         if (activeTransition?.type === 'popshots' && layer === 1) {
           // The snapped still: the clip as it looks on its first frame, and the shape to cut it to.
           const images = popImages(clip, asset)
           if (images) {
             const opening = openingTransform(clipTransform(project, clip))
             const still = popSurface('still', width, height)
-            drawContain(still, images.still, width, height, 1, opening, clip.effects, 0, clip.duration, clip.crop, clip.filter, clip.adjust, clipLook(clip, asset, false))
+            drawContain(still, images.still, width, height, 1, opening, effects, 0, clip.duration, clip.crop, clip.filter, clip.adjust, clipLook(clip, asset, false))
             const shape = images.shape && popSurface('shape', width, height)
             if (images.shape && shape) drawContain(shape, images.shape, width, height, 1, opening, undefined, 0, clip.duration, clip.crop)
             pop = { still: still.canvas, shape: shape?.canvas ?? null }

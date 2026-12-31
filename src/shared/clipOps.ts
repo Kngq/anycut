@@ -39,6 +39,7 @@ export interface ClipAttributes {
   kind: Clip['kind']
   transform: ClipTransform
   effects?: ClipEffect[]
+  effectsDisabled?: boolean
   media?: Pick<MediaClip, 'volume' | 'volumeKeyframes' | 'muted' | 'muffle' | 'speed' | 'speedKeyframes' | 'reversed' | 'changeAudioPitch' | 'filter' | 'animations' | 'adjust' | 'chromaKey' | 'mask' | 'blendMode'> & { crop?: ClipCrop }
   text?: Pick<TextClip, 'fontSize' | 'color' | 'bold' | 'italic' | 'underline' | 'textCase' | 'fontFamily' | 'stroke' | 'look'>
 }
@@ -169,7 +170,7 @@ export function pasteClips(project: Project, board: ClipClipboard, playhead: num
 export function copyAttributes(clip: Clip): ClipAttributes {
   // A split-screen pane has its own placement; what it gives is the clip's from before.
   const own = clip.kind === 'media' && clip.split ? clip.split.before : { transform: clip.transform, crop: clip.kind === 'media' ? clip.crop : undefined }
-  const base: ClipAttributes = { kind: clip.kind, transform: clone(own.transform), effects: clip.effects ? clone(clip.effects) : undefined }
+  const base: ClipAttributes = { kind: clip.kind, transform: clone(own.transform), effects: clip.effects ? clone(clip.effects) : undefined, effectsDisabled: clip.effectsDisabled }
   if (clip.kind === 'media') {
     base.media = {
       volume: clip.volume,
@@ -206,11 +207,11 @@ export function pasteAttributes(project: Project, ids: readonly string[], attrs:
     if (!t.clips.some((c) => set.has(c.id))) return t
     const clips = t.clips.map((c): Clip => {
       if (!set.has(c.id)) return c
-      const effects = attrs.effects ? clone(attrs.effects) : undefined
+      const fx = { effects: attrs.effects ? clone(attrs.effects) : undefined, effectsDisabled: attrs.effectsDisabled }
       // An effect layer only has effects to give, or to take.
-      if (c.kind === 'effect') return effects ? { ...c, effects } : c
-      if (attrs.kind === 'effect') return { ...c, effects }
-      const common = { transform: clone(attrs.transform), effects }
+      if (c.kind === 'effect') return fx.effects ? { ...c, ...fx } : c
+      if (attrs.kind === 'effect') return { ...c, ...fx }
+      const common = { transform: clone(attrs.transform), ...fx }
       if (c.kind === 'media') {
         const m: MediaClip = { ...c, ...common, ...(attrs.media && !c.frozen ? clone(attrs.media) : {}) }
         // clone() drops undefined: a source without volume keyframes or muffle still replaces the target's.
@@ -262,6 +263,7 @@ export function separateAudio(project: Project, clipId: string, newId: NewId): {
     start,
     transitionIn: undefined,
     effects: undefined,
+    effectsDisabled: undefined,
     crop: undefined,
     split: undefined,
     sourceOverride: undefined,
