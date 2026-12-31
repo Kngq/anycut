@@ -1667,7 +1667,9 @@ canvas.preview-canvas {
 /* Inspector tabs (Video / Adjust Speed / Animation) for a selected media clip. */
 .inspector-tabs {
   display: flex;
-  gap: 16px;
+  /* Five tabs fit the default panel width; a picture's sixth, or a narrower panel, wraps. */
+  flex-wrap: wrap;
+  gap: 6px 9px;
   margin: 0 0 20px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
