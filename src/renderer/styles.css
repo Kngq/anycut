@@ -85,7 +85,8 @@
   --accent: #00b5b5;
   --accent-hover: #1fc4c4;
   --accent-soft: rgba(0, 181, 181, 0.14);
-  --on-accent: #ffffff;
+  /* Text and icons on a teal fill: 6.7:1, where white is only 2.5:1. */
+  --on-accent: #021f28;
   /* Filled form controls (dropdowns, inputs): CapCut's Fill_Button_Level2 / Level3, no outline. */
   --control-bg: #3b3b3b;
   --control-bg-hover: #4f4f4f;
@@ -1475,7 +1476,7 @@ canvas.preview-canvas {
   border: none;
   cursor: pointer;
   background: linear-gradient(135deg, var(--accent-hover) 0%, var(--accent) 100%);
-  color: #0c0c10;
+  color: var(--on-accent);
   font-size: 20px;
   font-weight: 700;
   margin-bottom: 28px;
@@ -1856,7 +1857,7 @@ input[type='range']:disabled::-webkit-slider-thumb {
   padding: 8px 10px;
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .captions-generate:disabled {
