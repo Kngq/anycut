@@ -17,6 +17,8 @@ export interface ClipLook {
   /** On a track above the main one: something can show through. */
   overlay: boolean
   chromaKey?: ChromaKey
+  /** Show what the green screen removes, in black and white. */
+  keyMatte?: boolean
   mask?: ClipMask
   blendMode?: BlendMode
   /** The source has transparency of its own (an image, or a removed background). */

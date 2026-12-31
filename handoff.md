@@ -835,6 +835,8 @@ Measured in the app (1080p, GOP 250): reversed 43% → 0% black frames, curve 7%
 **Green screen, masks, blend modes**
 - A clip with any of these, or an overlay with effects, is drawn on its own layer first (`renderer/clipLayer.ts`; export: `shared/layerGraph.ts`). An overlay's effects no longer touch the video under it.
 - Masks have their own Inspector tab, Mask, beside Video, Speed, Animation and Adjust. Remove background (with Click a subject) is there too, above the shapes.
+- Green screen is a sub-tab of Adjust (`ChromaKeySection.tsx`). Switching it on finds the backdrop's colour from the picture's edges and picks a Strength (`findBackdrop`, `autoStrength` in `shared/chromaKey.ts`); without a plain backdrop it opens the dropper. `renderer/keySource.ts` hands both the clip's untouched footage from the render loop. The dropper: click for one colour, drag for an uneven backdrop.
+- Trim edge is ffmpeg's `erosion`, repeated (`trimPixels`), and extra passes in `chromaKeyRenderer.ts`. "Show cut-out" is preview only (`useKeyMatte`).
 - `setClipLook` sets all three. Blend modes are for overlays only.
 - Known gaps: the Vignette effect's falloff differs a little between preview and export; a transparent picture alone on the main track exports the colours hidden in its transparent parts.
 

@@ -21,7 +21,7 @@ import { isPlateTransition } from '@shared/plateTransitions'
 import { openingTransform } from '@shared/popshots'
 import { drawTextLayer, preloadCaptionFonts, textBlockBounds } from '../textRender'
 import { useTrackingUi } from '../state/trackingStore'
-import { useKeyPicker } from '../state/layerUiStore'
+import { useKeyMatte, useKeyPicker } from '../state/layerUiStore'
 import { KeyPickerOverlay, type KeyPickerRef } from './ChromaKeySection'
 import { offerKeySource } from '../keySource'
 import MotionPathOverlay, { type MotionPathRef } from './MotionPathOverlay'
@@ -213,14 +213,14 @@ export function drawContain(
   let imgW = fullW
   let imgH = fullH
   // Green screen first, on the untouched pixels.
-  const keyed = look?.chromaKey ? renderKeyed(media, fullW, fullH, { sx, sy, sw: mw, sh: mh }, look.chromaKey) : null
+  const keyed = look?.chromaKey ? renderKeyed(media, fullW, fullH, { sx, sy, sw: mw, sh: mh }, look.chromaKey, look.keyMatte) : null
   if (keyed) {
     img = keyed
     isx = isy = 0
     imw = imgW = keyed.width
     imh = imgH = keyed.height
   }
-  const grade = filter || adjust ? clipGrade(filter, adjust, adjust?.lut ? getParsedLut(adjust.lut.path) : undefined) : null
+  const grade = (filter || adjust) && !(keyed && look?.keyMatte) ? clipGrade(filter, adjust, adjust?.lut ? getParsedLut(adjust.lut.path) : undefined) : null
   if (grade) {
     const k = Math.min(1, Math.max(Math.abs(w) / mw, Math.abs(h) / mh, 0.25))
     let graded: HTMLCanvasElement | null = null
@@ -280,12 +280,14 @@ export function drawContain(
  *  plain main-track clip. */
 function clipLook(clip: MediaClip, asset: MediaAsset, overlay: boolean): ClipLook | undefined {
   if (!overlay && !clip.chromaKey && !clip.mask) return undefined
+  const keyMatte = !!clip.chromaKey && useKeyMatte.getState().clipId === clip.id
   return {
     clipId: clip.id,
     overlay,
     chromaKey: clip.chromaKey,
+    keyMatte,
     mask: clip.mask,
-    blendMode: clip.blendMode,
+    blendMode: keyMatte ? undefined : clip.blendMode,
     srcAlpha: asset.kind === 'image' || !!clip.sourceOverride?.hasAlpha,
     frameW: Math.max(1, (asset.width || 1920) * (clip.crop && !isFullCrop(clip.crop) ? clip.crop.w : 1))
   }

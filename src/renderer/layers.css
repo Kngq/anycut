@@ -1,5 +1,8 @@
 /* Green screen, mask and blend mode: Inspector sections and their preview overlays. */
 
+.key-switch label {
+  white-space: nowrap;
+}
 .key-colour {
   display: flex;
   align-items: center;

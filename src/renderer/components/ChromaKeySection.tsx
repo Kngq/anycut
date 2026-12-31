@@ -8,7 +8,7 @@ import { autoKey, forgetKeySource, LOUPE, pixelsAround, showClip, strengthFor } 
 import Section from './Section'
 import LookSlider, { percentBox } from './LookSlider'
 import { useProjectStore } from '../state/projectStore'
-import { useKeyPicker } from '../state/layerUiStore'
+import { useKeyMatte, useKeyPicker } from '../state/layerUiStore'
 import '../layers.css'
 
 /** Settings of keys that were switched off this session, so switching back on restores them. */
@@ -34,8 +34,15 @@ export default function ChromaKeySection({ clip }: { clip: MediaClip }) {
     if (!picking) showClip(clip)
     pick(picking ? null : clip.id)
   }
-  // Leaving this tab puts the dropper away.
-  useEffect(() => () => useKeyPicker.getState().pick(null), [])
+  const matte = useKeyMatte((s) => s.clipId === clip.id)
+  // Leaving this tab puts the dropper and the black and white view away.
+  useEffect(
+    () => () => {
+      useKeyPicker.getState().pick(null)
+      useKeyMatte.getState().show(null)
+    },
+    []
+  )
   return (
     <>
       <div className="adj-head">
@@ -44,7 +51,7 @@ export default function ChromaKeySection({ clip }: { clip: MediaClip }) {
           Reset
         </button>
       </div>
-      <div className="field-row prop-row">
+      <div className="field-row prop-row key-switch">
         <label>Remove color</label>
         <div>
           <button className={`toggle-switch ${key || picking ? 'on' : ''}`} role="switch" aria-checked={!!key || picking} aria-label="Remove color" title="Make one color of this clip transparent" onClick={toggle}>
@@ -82,6 +89,22 @@ export default function ChromaKeySection({ clip }: { clip: MediaClip }) {
             </div>
           </div>
           <LookSlider label="Strength" title="How far from the color still counts as background" min={0} max={1} step={0.01} value={key.strength} onChange={(v, rec) => set({ strength: v }, rec)} valueBox={percentBox} />
+          <div className="field-row prop-row key-switch">
+            <label>Show cut-out</label>
+            <div>
+              <button
+                className={`toggle-switch ${matte ? 'on' : ''}`}
+                role="switch"
+                aria-checked={matte}
+                aria-label="Show cut-out"
+                title="Shows what's removed in black and what stays in white. Only here, never in an export."
+                onClick={() => useKeyMatte.getState().show(matte ? null : clip.id)}
+              >
+                <span className="toggle-knob" />
+              </button>
+            </div>
+          </div>
+          {matte && <div className="empty-hint adj-note">Black is removed, white stays. Raise Strength if the backdrop isn’t fully black; lower it if there are holes in the white.</div>}
           <Section title="Fine-tune" startClosed>
             <LookSlider label="Trim edge" title="Cuts a leftover outline off the edge of the subject" min={0} max={1} step={0.01} value={key.trim ?? 0} onChange={(v, rec) => set({ trim: v || undefined }, rec)} valueBox={percentBox} />
             <LookSlider label="Softness" title="How gradual the edge of the cut-out is" min={0} max={1} step={0.01} value={key.softness} onChange={(v, rec) => set({ softness: v }, rec)} valueBox={percentBox} />
