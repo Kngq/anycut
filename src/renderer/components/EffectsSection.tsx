@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { EFFECT_CATALOG, effectCatalogEntry, effectParam, type Clip, type ClipEffect, type ClipEffectType, type EffectParamSpec } from '@shared/types'
+import { effectCatalogEntry, effectParam, type Clip, type ClipEffect, type EffectParamSpec } from '@shared/types'
 import { useProjectStore } from '../state/projectStore'
 import { PersonInFrontButton } from './PersonInFrontButton'
 import Section from './Section'
@@ -26,7 +26,6 @@ const TrashIcon = () => (
  * place of the panel. The rendering math lives in shared/effects.ts (preview) and ffmpegGraph.ts (export).
  */
 export default function EffectsSection({ clip, title = 'Effects', onEdit }: { clip: Clip; title?: string; onEdit: (effectId: string) => void }) {
-  const addClipEffect = useProjectStore((s) => s.addClipEffect)
   const removeClipEffect = useProjectStore((s) => s.removeClipEffect)
   const setClipEffectEnabled = useProjectStore((s) => s.setClipEffectEnabled)
   const focus = useProjectStore((s) => (s.effectFocus?.clipId === clip.id ? s.effectFocus : null))
@@ -65,7 +64,7 @@ export default function EffectsSection({ clip, title = 'Effects', onEdit }: { cl
         )
       }
     >
-      {effects.length === 0 && <div className="empty-hint">No effects.</div>}
+      {effects.length === 0 && <div className="empty-hint">No effects yet. Add them from the Effects tab.</div>}
       {effects.length > 0 && (
         <ul className="fx-list" ref={listRef}>
           {effects.map((effect) => {
@@ -94,14 +93,6 @@ export default function EffectsSection({ clip, title = 'Effects', onEdit }: { cl
           })}
         </ul>
       )}
-      <select className="fx-add" value="" aria-label="Add effect" onChange={(e) => e.target.value && addClipEffect(clip.id, e.target.value as ClipEffectType)}>
-        <option value="">+ Add effect…</option>
-        {EFFECT_CATALOG.map((entry) => (
-          <option key={entry.type} value={entry.type}>
-            {entry.label}
-          </option>
-        ))}
-      </select>
     </Section>
   )
 }

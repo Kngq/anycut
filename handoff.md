@@ -968,7 +968,7 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
 ## Effects list in the Inspector (2026-12-31)
 - Video tab, first section (`components/EffectsSection.tsx`): one checkbox for all effects, then a row for each with its
   own checkbox and, on hover, edit and remove buttons. Editing opens `EffectPage` in place of the whole panel; the arrow,
-  the cross, Escape or selecting another clip closes it. Effect layers use the same list.
+  the cross, Escape or selecting another clip closes it. Effect layers use the same list. Effects are added from the Effects tab only.
 - Switched-off effects keep their settings: `ClipEffect.disabled` for one, `effectsDisabled` on the clip for all. Read a
   clip's effects through `activeEffects()` (`shared/types.ts`) when drawing or exporting, never `clip.effects` directly.
   `buildFfmpegPlan` drops them at the start, so nothing further down has to check.

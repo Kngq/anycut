@@ -3188,9 +3188,6 @@ input[type='range'].tl-zoom {
 .fx-row-btn:hover {
   color: var(--text);
 }
-.fx-add {
-  width: 100%;
-}
 /* One effect's settings, in place of the whole panel. */
 .fx-page-head {
   display: flex;
