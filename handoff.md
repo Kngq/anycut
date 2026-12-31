@@ -573,7 +573,13 @@ when the block is at least 20 px wide, sits above the clips (z 6/7), and has tri
   when a clip lacks handle frames. freecut's overlap model shortens the timeline by `d` instead.
   The clip trim handles at a cut are covered by the block.
 
-## UI font: TikTok Sans (stands in for CapCut Sans)
+## Interface fonts (2026-12-31)
+- Khanh picked **Instrument Sans** for all text and **Bricolage Grotesque** for headings. Use `var(--font-ui)` and `var(--font-heading)` from `styles.css`, never a font name (canvas text in `Preview.tsx` can't read variables, so it names Instrument Sans).
+- Headings are weight 650: 21px on the home screen (27px on Create project), 19px dialog titles, 15.5px panel titles, 14.5px section titles, 14px project name.
+- TikTok Sans stays bundled: it is a text-clip font and fills in characters the interface fonts lack (Instrument Sans has no `±` and only some Vietnamese letters).
+- Text on video is separate (the font catalog in `src/shared/types.ts`).
+
+### Before 2026-12-31: TikTok Sans (stands in for CapCut Sans)
 - CapCut's interface font is `CapCut Sans Text` (bundled in `CapCut.app/Contents/Resources/Font/SystemFont/CapCutSansText-*.otf`; QML uses `font.family: "CapCut Sans Text"` / "PingFang SC"). The file has no copyright or license fields, so it is not copied.
 - It matches **TikTok Sans** (SIL OFL 1.1, google/fonts `ofl/tiktoksans`): at opsz 12 / wght 400 it has the same x-height (529) and cap height (705), covers the same 574 characters, and has the same stylistic sets ("Account spoofing", "Tailed l", "Slashed zero"…). Advance widths differ by about 19/1000 em on average (older spacing).
 - Bundled as `src/renderer/assets/fonts/TikTokSans.ttf` (variable: opsz/wdth/wght/slnt) with `TikTokSans-OFL.txt`. `@font-face` + `font-optical-sizing: auto` in `styles.css`; buttons/inputs/selects now `font-family: inherit`.
