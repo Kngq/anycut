@@ -930,7 +930,7 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
 - **Keep person in front** (`shared/personInFront.ts`, `renderer/personInFront.ts`) runs background removal
   (People) and puts the cutout, muted, on a new track right above the clip or effect layer. It is an ordinary clip:
   delete it to undo, and trims to one are not copied to the other. Other effects can use the button too; it is
-  shown for `pixelStretch` in `EffectFields` (`Inspector.tsx`).
+  shown for `pixelStretch` in `EffectPage` (`EffectsSection.tsx`).
 - To compare the preview with an export from a script, start Electron with
   `--disable-backgrounding-occluded-windows`: a covered window stops drawing and the canvas keeps its old frame.
 
@@ -962,3 +962,12 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
 - Side handles on the preview (`dragStretch`; it settles when the clip is back in its own proportions) and Transform > Stretch X / Y in the Inspector. Works on video, pictures and text; split-screen sides can't be stretched.
 - **Order: crop, effects and mask (overlays), stretch, turn, place.** So export stretches a turned clip before `rotate` (`stretchedFrame` / `applyStretch` in `ffmpegGraph.ts`) and any other one while sizing it. The mask is worked out on the unstretched frame and stretched with it, handles included (`--sx` / `--sy` in `layers.css`).
 - `scripts/testExportStretch.ts` compares exported frames with the preview's maths.
+
+## Effects list in the Inspector (2026-12-31)
+- Video tab, first section (`components/EffectsSection.tsx`): one checkbox for all effects, then a row for each with its
+  own checkbox and, on hover, edit and remove buttons. Editing opens `EffectPage` in place of the whole panel; the arrow,
+  the cross, Escape or selecting another clip closes it. Effect layers use the same list.
+- Switched-off effects keep their settings: `ClipEffect.disabled` for one, `effectsDisabled` on the clip for all. Read a
+  clip's effects through `activeEffects()` (`shared/types.ts`) when drawing or exporting, never `clip.effects` directly.
+  `buildFfmpegPlan` drops them at the start, so nothing further down has to check.
+- Adding an effect to a clip whose effects are all off turns them back on.

@@ -2497,7 +2497,12 @@ input[type='range']:disabled::-webkit-slider-thumb {
   background: #8a5a1c;
 }
 
-.fx-field.focus-flash {
+.clip-effect-badge.off {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.fx-row.focus-flash {
   animation: fx-focus-flash 1.2s ease-out;
 }
 
@@ -3107,6 +3112,87 @@ input[type='range'].tl-zoom {
 .insp-section-body .empty-hint {
   padding: 0 0 12px;
   line-height: 1.45;
+}
+/* Applied effects: a list of switches; the edit and remove buttons appear on hover. */
+.insp-check {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.insp-section-head > .insp-check {
+  margin: 0 auto 0 8px;
+}
+.fx-list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.fx-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  border-radius: 4px;
+}
+.fx-row:hover,
+.fx-row:focus-within {
+  background: var(--control-bg);
+}
+.fx-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fx-row.off .fx-row-name {
+  color: var(--text-dim);
+}
+.fx-row-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-1);
+  color: var(--text-dim);
+  opacity: 0;
+}
+.fx-row:hover .fx-row-btn,
+.fx-row:focus-within .fx-row-btn {
+  opacity: 1;
+}
+.fx-row-btn:hover {
+  color: var(--text);
+}
+.fx-add {
+  width: 100%;
+}
+/* One effect's settings, in place of the whole panel. */
+.fx-page-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.fx-page-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.fx-page .prop-row > label {
+  flex-basis: 96px;
 }
 /* ── end Inspector sections ── */
 

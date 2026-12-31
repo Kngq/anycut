@@ -7,7 +7,7 @@ import { addVolumeKeyframeAt, KeyframeMarkers, VolumeEnvelope } from './Keyframe
 import TimelineMarkers from './TimelineMarkers'
 import VoiceoverButton from './VoiceoverButton'
 import { useLayoutStore, TRACK_HEIGHTS, type TrackHeightMode } from '../state/layoutStore'
-import { clipAudioFades, effectCatalogEntry, formatMMSS, projectDuration, TRANSITION_CATALOG, type Clip, type MediaAsset, type MediaClip, type ThumbnailCover, type Track } from '@shared/types'
+import { activeEffects, clipAudioFades, effectCatalogEntry, formatMMSS, projectDuration, TRANSITION_CATALOG, type Clip, type MediaAsset, type MediaClip, type ThumbnailCover, type Track } from '@shared/types'
 import { linkedClipIds } from '@shared/linkage'
 import { canSplitScreen } from '@shared/splitScreen'
 import { IconSplitScreen } from './SplitScreen'
@@ -1270,8 +1270,8 @@ export default function Timeline() {
     const names = effects.map((fx) => effectCatalogEntry(fx.type)?.label ?? `${fx.type} (lost)`)
     return (
       <span
-        className={`clip-effect-badge ${lost ? 'lost' : ''}`}
-        title={`Effects: ${names.join(', ')}. Click to edit.`}
+        className={`clip-effect-badge ${lost ? 'lost' : ''} ${activeEffects(clip) ? '' : 'off'}`}
+        title={`Effects${activeEffects(clip) ? '' : ' (switched off)'}: ${names.join(', ')}. Click to edit.`}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation()

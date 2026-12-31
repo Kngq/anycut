@@ -5,9 +5,10 @@ import { canHaveTransition, canMergeWithNext, isMainVideoTrack, useProjectStore 
 import { useInspectorRequest, useLayoutStore } from '../state/layoutStore'
 import AdjustPanel from './AdjustPanel'
 import BackgroundRemovalButton from './BackgroundRemovalButton'
-import { PersonInFrontButton } from './PersonInFrontButton'
 import SpeedPanel from './SpeedPanel'
 import MotionBlurSection from './MotionBlurSection'
+import EffectsSection, { EffectPage } from './EffectsSection'
+import Section from './Section'
 import ChromaKeySection from './ChromaKeySection'
 import MaskSection, { freshMask } from './MaskSection'
 import { DEFAULT_CHROMA_KEY } from '@shared/chromaKey'
@@ -28,17 +29,13 @@ import { useCropEditor } from './CropDialog'
 import { SplitFields } from './SplitScreen'
 import {
   COLOR_SPACES,
-  EFFECT_CATALOG,
   FONT_CATALOG,
   TRANSITION_CATALOG,
   aspectPresetFor,
-  effectCatalogEntry,
   isFullCrop,
   projectDuration,
   stretchOf,
   type BlendMode,
-  type ClipEffect,
-  type ClipEffectType,
   type Clip,
   type ColorSpaceId,
   type MediaClip,
@@ -46,45 +43,6 @@ import {
   type TextCase,
   type TransitionType
 } from '@shared/types'
-
-const SECTION_KEY = 'anycut.inspectorSections'
-function readOpenSections(): Record<string, boolean> {
-  try {
-    return JSON.parse(localStorage.getItem(SECTION_KEY) ?? '{}') as Record<string, boolean>
-  } catch {
-    return {}
-  }
-}
-
-/** A collapsible inspector group (CapCut's "Transform", "Blend", … headers with a chevron).
- *  Open/closed state is remembered per title. */
-function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
-  const [open, setOpen] = useState(() => readOpenSections()[title] ?? true)
-  const toggle = () => {
-    setOpen((o) => {
-      try {
-        localStorage.setItem(SECTION_KEY, JSON.stringify({ ...readOpenSections(), [title]: !o }))
-      } catch {
-        /* per-viewer convenience only */
-      }
-      return !o
-    })
-  }
-  return (
-    <section className={`insp-section ${open ? 'open' : ''}`}>
-      <div className="insp-section-head">
-        <button className="insp-section-toggle" aria-expanded={open} onClick={toggle}>
-          <svg className="insp-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-            <path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          {title}
-        </button>
-        {action}
-      </div>
-      {open && <div className="insp-section-body">{children}</div>}
-    </section>
-  )
-}
 
 function ResetButton({ onClick, title }: { onClick: () => void; title: string }) {
   return (
@@ -359,86 +317,6 @@ function AnimationPanel({ clip }: { clip: MediaClip }) {
   )
 }
 
-/** Add/remove/configure the per-clip effect stack. Each effect is a labeled row with a remove
- *  button and one slider per catalog param. Mirrors TransformFields' shape. The rendering math
- *  lives in shared/effects.ts (preview) and ffmpegGraph.ts (export). */
-function EffectFields({
-  clipId,
-  effects,
-  onAdd,
-  onRemove,
-  onParam
-}: {
-  clipId: string
-  effects: ClipEffect[]
-  onAdd: (type: ClipEffectType) => void
-  onRemove: (effectId: string) => void
-  onParam: (effectId: string, key: string, value: number) => void
-}) {
-  return (
-    <div className="field-row">
-      {effects.length === 0 && <div className="empty-hint" style={{ marginBottom: 6 }}>No effects.</div>}
-      {effects.map((effect) => {
-        const entry = effectCatalogEntry(effect.type)
-        return (
-          <div key={effect.id} className="fx-field" data-effect-id={effect.id} style={{ border: '1px solid var(--border)', borderRadius: 4, padding: 6, marginBottom: 6 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <strong style={{ fontSize: 12 }}>{entry?.label ?? effect.type}</strong>
-              <button title="Remove effect" onClick={() => onRemove(effect.id)}>
-                ×
-              </button>
-            </div>
-            {entry?.params.map((p) => {
-              if (p.shuffle)
-                return (
-                  <button key={p.key} style={{ width: '100%', marginTop: 3 }} title={`Try another random ${p.label.toLowerCase()}`} onClick={() => onParam(effect.id, p.key, Math.floor(p.min + Math.random() * (p.max - p.min + 1)))}>
-                    Shuffle
-                  </button>
-                )
-              const value = typeof effect.params[p.key] === 'number' ? effect.params[p.key] : p.default
-              if (p.options)
-                return (
-                  <div key={p.key} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
-                    <span style={{ flex: '0 0 96px', fontSize: 11, color: 'var(--text-dim)' }}>{p.label}</span>
-                    <div className="seg-control" role="radiogroup" aria-label={p.label} style={{ flex: 1 }}>
-                      {p.options.map((option, i) => (
-                        <button key={option} role="radio" aria-checked={value === p.min + i} className={value === p.min + i ? 'active' : ''} onClick={() => onParam(effect.id, p.key, p.min + i)}>
-                          {option}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )
-              return (
-                <div key={p.key} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
-                  <span style={{ flex: '0 0 96px', fontSize: 11, color: 'var(--text-dim)' }}>{p.label}</span>
-                  <Slider min={p.min} max={p.max} step={p.step} value={value} style={{ flex: 1, minWidth: 0 }} onChange={(v) => onParam(effect.id, p.key, v)} valueBox={{}} />
-                </div>
-              )
-            })}
-            {effect.type === 'pixelStretch' && <PersonInFrontButton clipId={clipId} effect={effect.type} />}
-          </div>
-        )
-      })}
-      <select
-        value=""
-        style={{ width: '100%' }}
-        onChange={(e) => {
-          if (e.target.value) onAdd(e.target.value as ClipEffectType)
-          e.target.value = ''
-        }}
-      >
-        <option value="">+ Add effect…</option>
-        {EFFECT_CATALOG.map((entry) => (
-          <option key={entry.type} value={entry.type}>
-            {entry.label}
-          </option>
-        ))}
-      </select>
-    </div>
-  )
-}
-
 const CASE_OPTIONS: { id: TextCase; glyph: string; title: string }[] = [
   { id: 'upper', glyph: 'AA', title: 'Uppercase' },
   { id: 'lower', glyph: 'aa', title: 'Lowercase' },
@@ -460,29 +338,19 @@ export default function Inspector() {
   const effectFocus = useProjectStore((s) => s.effectFocus)
 
   // A clip's effect badge (or a drop onto a clip) asks to reveal one effect: switch to the Video
-  // tab, then scroll its row into view and flash it once it has rendered.
+  // tab, where EffectsSection points it out in its list.
+  const [editing, setEditing] = useState<{ clipId: string; effectId: string } | null>(null)
   useEffect(() => {
-    if (effectFocus) setTab('video')
+    if (!effectFocus) return
+    setTab('video')
+    setEditing(null)
   }, [effectFocus])
-  useEffect(() => {
-    if (!effectFocus || tab !== 'video') return
-    const raf = requestAnimationFrame(() => {
-      const row = document.querySelector<HTMLElement>(`[data-effect-id="${CSS.escape(effectFocus.effectId)}"]`)
-      if (!row) return
-      row.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-      row.classList.remove('focus-flash')
-      void row.offsetWidth // restart the animation on repeat clicks
-      row.classList.add('focus-flash')
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [effectFocus, tab])
+  // An effect's page belongs to the clip it was opened from.
+  useEffect(() => setEditing(null), [selectedClipId])
   const removeClip = useProjectStore((s) => s.removeClip)
   const mergeWithNext = useProjectStore((s) => s.mergeWithNext)
   const setTransition = useProjectStore((s) => s.setTransition)
   const setTransitionType = useProjectStore((s) => s.setTransitionType)
-  const addClipEffect = useProjectStore((s) => s.addClipEffect)
-  const removeClipEffect = useProjectStore((s) => s.removeClipEffect)
-  const updateClipEffectParam = useProjectStore((s) => s.updateClipEffectParam)
   const updateTextClip = useProjectStore((s) => s.updateTextClip)
   const applyCaptionStyleToAll = useProjectStore((s) => s.applyCaptionStyleToAll)
   const updateMediaClipProps = useProjectStore((s) => s.updateMediaClipProps)
@@ -570,6 +438,10 @@ export default function Inspector() {
   const showAdjustTab = showTabs && activeTab === 'adjust'
   const showMaskTab = showTabs && activeTab === 'mask'
   const showTrackingTab = canTrack && activeTab === 'tracking'
+
+  const edited = editing?.clipId === clip.id ? clip.effects?.find((e) => e.id === editing.effectId) : undefined
+  if (edited) return <EffectPage key={edited.id} clip={clip} effect={edited} onClose={() => setEditing(null)} />
+  const editEffect = (effectId: string) => setEditing({ clipId: clip.id, effectId })
 
   return (
     <div className="panel inspector clip-inspector">
@@ -716,6 +588,7 @@ export default function Inspector() {
 
       {clip.kind === 'media' && showVideoTab && (
         <>
+          {track.type === 'video' && <EffectsSection key={clip.id} clip={clip} onEdit={editEffect} />}
           {track.type === 'video' && asset?.kind !== 'audio' && (
             <>
               {clip.split && (
@@ -782,31 +655,10 @@ export default function Inspector() {
             {asset?.hasAudio && <MuffleFields clip={clip} />}
             {asset?.hasAudio && <AudioCleanupFields key={clip.id} clip={clip} />}
           </Section>
-          {track.type === 'video' && (
-            <Section title="Effects">
-              <EffectFields
-                clipId={clip.id}
-                effects={clip.effects ?? []}
-                onAdd={(type) => addClipEffect(clip.id, type)}
-                onRemove={(effectId) => removeClipEffect(clip.id, effectId)}
-                onParam={(effectId, key, value) => updateClipEffectParam(clip.id, effectId, key, value)}
-              />
-            </Section>
-          )}
         </>
       )}
 
-      {clip.kind === 'effect' && (
-        <Section title="Effects on everything below">
-          <EffectFields
-            clipId={clip.id}
-            effects={clip.effects ?? []}
-            onAdd={(type) => addClipEffect(clip.id, type)}
-            onRemove={(effectId) => removeClipEffect(clip.id, effectId)}
-            onParam={(effectId, key, value) => updateClipEffectParam(clip.id, effectId, key, value)}
-          />
-        </Section>
-      )}
+      {clip.kind === 'effect' && <EffectsSection key={clip.id} clip={clip} title="Effects on everything below" onEdit={editEffect} />}
 
       {track.type === 'video' && clip.kind === 'media' && showSpeedTab && (
         <SpeedPanel
