@@ -14,6 +14,7 @@ anycut's own source code is MIT-licensed (see [LICENSE](LICENSE)). The installer
 | [MODNet](https://github.com/ZHKKKe/MODNet) model, downloaded on first use (Windows/Linux) | Background removal (People) | Apache-2.0 |
 | [IS-Net](https://github.com/xuebinqin/DIS) model via [rembg](https://github.com/danielgatis/rembg), downloaded on first use (Windows/Linux) | Background removal (Any subject) | Apache-2.0 |
 | [EdgeTAM](https://github.com/facebookresearch/EdgeTAM) model by Meta, [Core ML conversion](https://huggingface.co/AhmadYarAI/EdgeTAM-CoreML-Video) by Ahmad Yar, downloaded on first use (macOS 15+) | Click a subject to keep or remove it | Apache-2.0 |
+| Fonts: Instrument Sans, Bricolage Grotesque | Interface | SIL Open Font License 1.1 (license files in `src/renderer/assets/fonts/`) |
 | Fonts: Montserrat, Archivo, Rubik, Fredoka, Anton, TikTok Sans, Noto Serif, Martel Sans, Alegreya Sans | Text and captions | SIL Open Font License 1.1 (license files in `src/renderer/assets/fonts/`) |
 | Font: Luckiest Guy | Text and captions | Apache-2.0 (license file in `src/renderer/assets/fonts/`) |
 
