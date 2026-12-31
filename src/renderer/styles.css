@@ -1403,8 +1403,9 @@ canvas.preview-canvas {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 15px;
-  font-weight: 700;
+  font-family: var(--font-heading);
+  font-size: 21px;
+  font-weight: 650;
   padding: 0 8px;
 }
 
@@ -1470,8 +1471,9 @@ canvas.preview-canvas {
   cursor: pointer;
   background: linear-gradient(135deg, var(--accent-hover) 0%, var(--accent) 100%);
   color: var(--on-accent);
-  font-size: 20px;
-  font-weight: 700;
+  font-family: var(--font-heading);
+  font-size: 27px;
+  font-weight: 650;
   margin-bottom: 28px;
 }
 
@@ -1491,7 +1493,9 @@ canvas.preview-canvas {
 }
 
 .home-section h2 {
-  font-size: 13px;
+  font-family: var(--font-heading);
+  font-size: 21px;
+  font-weight: 650;
   margin: 0 0 14px;
 }
 
