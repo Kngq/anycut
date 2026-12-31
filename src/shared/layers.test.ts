@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLEND_MODES, activeBlend } from './blendModes'
-import { DEFAULT_CHROMA_KEY, despill, keyAlpha, keyParams, parseHex, toHex } from './chromaKey'
+import { autoStrength, DEFAULT_CHROMA_KEY, despill, findBackdrop, isGreyish, keyAlpha, keyParams, parseHex, toHex } from './chromaKey'
 import { copyAttributes, pasteAttributes } from './clipOps'
 import { buildFfmpegPlan } from './ffmpegGraph'
 import { canvasToFrame, defaultMask, dragMask, maskCoverage, maskPgm, MASK_SHAPES } from './mask'
@@ -69,6 +69,43 @@ describe('green screen', () => {
     const spilled = parseHex('#a0c080')
     const clean = despill(full, spilled)
     expect(clean[1] - (clean[0] + clean[2]) / 2).toBeLessThan(spilled[1] - (spilled[0] + spilled[2]) / 2)
+  })
+  describe('setting itself up', () => {
+    const [W, H] = [60, 40]
+    /** A subject in the middle of a backdrop. */
+    const frame = (back: (x: number, y: number) => string, subject = '#e0ac69') => {
+      const px: number[] = []
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) px.push(...parseHex(x > 20 && x < 40 && y > 10 ? subject : back(x, y)).map((v) => v * 255), 255)
+      return px
+    }
+    const alphaOf = (color: string, strength: number, c: string) => keyAlpha(keyParams({ ...DEFAULT_CHROMA_KEY, color, strength })!, parseHex(c))
+    it('finds green, blue and dim uneven backdrops, not plain rooms', () => {
+      expect(findBackdrop(frame(() => '#00b140'), W, H)).toBe('#00b140')
+      expect(findBackdrop(frame(() => '#1040c0'), W, H)).toBe('#1040c0')
+      expect(findBackdrop(frame((x) => (x < 30 ? '#22a040' : '#1c7c34')), W, H)).toMatch(/^#[12]/)
+      expect(findBackdrop(frame(() => '#b8b0a8'), W, H)).toBeNull()
+      expect(findBackdrop(frame((x) => ['#c02020', '#2020c0', '#20c020', '#c0c020'][Math.floor(x / 4) % 4]), W, H)).toBeNull()
+    })
+    it('Strength lands between backdrop and subject', () => {
+      for (const subject of ['#e0ac69', '#6b8f60', '#254595']) {
+        const f = frame(() => '#22a040', subject)
+        const s = autoStrength('#22a040', f)
+        expect(alphaOf('#22a040', s, '#22a040')).toBe(0)
+        expect(alphaOf('#22a040', s, subject)).toBeGreaterThan(0.9)
+      }
+    })
+    it('a drag over the backdrop takes all its shades along', () => {
+      const f = frame((x) => (x < 30 ? '#00b140' : '#4c9a62'))
+      const picked = ['#00b140', '#4c9a62'].flatMap((c) => [...parseHex(c).map((v) => v * 255), 255])
+      const s = autoStrength('#00b140', f, picked)
+      expect(alphaOf('#00b140', s, '#4c9a62')).toBe(0)
+      expect(s).toBeGreaterThan(0.4)
+    })
+    it('warns about greys only', () => {
+      expect(['#777777', '#f0f0ec', '#101010'].every(isGreyish)).toBe(true)
+      expect(['#00b140', '#1c7c34', '#254595', '#c02020'].some(isGreyish)).toBe(false)
+    })
   })
   it('hex round trip', () => expect(toHex(...(parseHex('#12ab9f').map((v) => v * 255) as [number, number, number]))).toBe('#12ab9f'))
 })

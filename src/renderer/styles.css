@@ -3384,6 +3384,11 @@ input[type='range'].tl-zoom {
 .adjust-subtabs {
   margin-top: 0;
 }
+.adjust-subtabs .pill-tab {
+  flex: 1 0 auto;
+  padding: 0 4px;
+  white-space: nowrap;
+}
 .adj-head {
   display: flex;
   align-items: center;

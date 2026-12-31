@@ -22,7 +22,8 @@ import { openingTransform } from '@shared/popshots'
 import { drawTextLayer, preloadCaptionFonts, textBlockBounds } from '../textRender'
 import { useTrackingUi } from '../state/trackingStore'
 import { useKeyPicker } from '../state/layerUiStore'
-import { KeyPickerOverlay } from './ChromaKeySection'
+import { KeyPickerOverlay, type KeyPickerRef } from './ChromaKeySection'
+import { offerKeySource } from '../keySource'
 import MotionPathOverlay, { type MotionPathRef } from './MotionPathOverlay'
 import { PreviewKeyframeButton } from './KeyframeControls'
 import { seekInClip, useKeyframeSelection } from '../state/keyframeStore'
@@ -516,6 +517,7 @@ export default function Preview() {
   // Angle readout shown next to the pointer while the rotate knob is dragged.
   const angleRef = useRef<HTMLDivElement | null>(null)
   const maskHandlesRef = useRef<MaskHandlesRef | null>(null)
+  const keyPickerRef = useRef<KeyPickerRef | null>(null)
   const subjectPickerRef = useRef<SubjectPickerRef | null>(null)
   const motionPathRef = useRef<MotionPathRef | null>(null)
 
@@ -642,6 +644,7 @@ export default function Preview() {
     }
     maskHandlesRef.current?.sync(clip, box, k)
     subjectPickerRef.current?.sync(clip, box, k)
+    keyPickerRef.current?.sync(clip, box, k)
     motionPathRef.current?.sync(state.project, clip, box, k, clip ? t - clip.start : 0)
     const td = useTrackingUi.getState().draft
     if (td && td.clipId === state.selectedClipId) {
@@ -1304,10 +1307,11 @@ export default function Preview() {
         // Picking a green screen colour shows the clip plain, so the colour is the footage's own.
         const plain = picking === clip.id
         const finalAlpha = plain ? 1 : alpha * tf.opacity * fade
-        const draw = (frame: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement) =>
-          plain
-            ? drawContain(target, frame, width, height, finalAlpha, tf, undefined, localT, clip.duration, clip.crop)
-            : drawContain(target, frame, width, height, finalAlpha, tf, effects, pictureT, clip.duration, clip.crop, clip.filter, clip.adjust, clipLook(clip, asset, track.id !== mainTrackId))
+        const draw = (frame: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement) => {
+          offerKeySource(clip, frame)
+          if (plain) drawContain(target, frame, width, height, finalAlpha, tf, undefined, localT, clip.duration, clip.crop)
+          else drawContain(target, frame, width, height, finalAlpha, tf, effects, pictureT, clip.duration, clip.crop, clip.filter, clip.adjust, clipLook(clip, asset, track.id !== mainTrackId))
+        }
         if (activeTransition?.type === 'popshots' && layer === 1) {
           // The snapped still: the clip as it looks on its first frame, and the shape to cut it to.
           const images = popImages(clip, asset)
@@ -1508,7 +1512,7 @@ export default function Preview() {
         {!isFullscreen && <SplitDivider />}
         <MaskHandles ref={maskHandlesRef} />
         <MotionPathOverlay ref={motionPathRef} />
-        <KeyPickerOverlay canvasRef={canvasRef} />
+        <KeyPickerOverlay ref={keyPickerRef} />
         <SubjectPicker ref={subjectPickerRef} />
         <div ref={trackHintRef} className="pv-track-hint" style={{ display: 'none' }}>
           Move the box to the area you want to track
