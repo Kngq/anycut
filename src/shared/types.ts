@@ -315,6 +315,7 @@ export type ClipEffectType =
   | 'choppy' // sticks on frames at uneven moments, with a slow-shutter smear, see shared/choppy.ts
   | 'godRays' // these are written once for preview and export, see shared/fx
   | 'glow2'
+  | 'luminance'
   | 'radialBlur'
 
 export interface ClipEffect {
@@ -475,6 +476,16 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
     params: [
       { key: 'brightness', label: 'Brightness', min: 0, max: 1, step: 0.01, default: 0.5 },
       { key: 'size', label: 'Size', min: 0, max: 1, step: 0.01, default: 0.5 }
+    ]
+  },
+  {
+    type: 'luminance',
+    label: 'Luminance',
+    params: [
+      { key: 'intensity', label: 'Intensity', min: 0, max: 1, step: 0.01, default: 1 },
+      { key: 'length', label: 'Streak length', min: 0, max: 1, step: 0.01, default: 0.5 },
+      { key: 'angle', label: 'Angle', min: 0, max: 180, step: 1, default: 35 },
+      { key: 'filter', label: 'Filter', min: 0, max: 1, step: 0.01, default: 1 }
     ]
   },
   {
