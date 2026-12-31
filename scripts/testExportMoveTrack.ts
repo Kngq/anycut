@@ -37,10 +37,10 @@ const asset = (id: string, file: string): MediaAsset => ({ id, path: file, kind:
 const moving = asset('moving', movingFile)
 const clip = (a: MediaAsset, id: string, over: Partial<MediaClip> = {}): MediaClip => ({ id, kind: 'media', trackId: '', start: 0, duration: SECONDS, assetId: a.id, trimIn: 0, trimOut: SECONDS, volume: 1, muted: false, speed: 1, reversed: false, frozen: false, transform: defaultTransform(), ...over })
 
-/** Green boxes and labels only, so they can be told from the picture. */
+/** Green boxes, so they can be told from the picture. */
 const effect = (params: Record<string, number> = {}): ClipEffect => {
   const e = createEffect('moveTrack', 'fx')
-  e.params = { ...e.params, color: 0.95 / 3, labelColor: 0.95 / 3, trails: 0, filter: 0, texture: 0, speed: 1, ...params }
+  e.params = { ...e.params, color: 0.95 / 3, speed: 1, ...params }
   return e
 }
 
@@ -71,7 +71,7 @@ function green(f: Buffer): number[] | null {
     }
   return r < 0 ? null : [l, r, t, b]
 }
-/** Frames `from`..`to` whose green isn't around the square (with room for the hold and the label). */
+/** Frames `from`..`to` whose green isn't around the square (with room for the hold). */
 const strays = (frames: Buffer[], from: number, to: number) => {
   const bad: string[] = []
   for (let n = from; n < to; n++) {
@@ -115,14 +115,18 @@ for (const type of ['crossfade', 'shutter', 'popshots', 'filmFlare', 'filmErase'
 {
   const f = await render('overlay', (p) => {
     main(p).clips = [clip(moving, 'c', { frozen: true })]
-    p.tracks.splice(p.tracks.indexOf(main(p)) + 1, 0, { ...main(p), id: 'over', clips: [clip(moving, 'o', { sourceOverride: { path: alphaFile, kind: 'backgroundRemoved', hasAlpha: true }, effects: [effect({ filter: 1, texture: 1, trails: 1 })] })] })
+    p.tracks.splice(p.tracks.indexOf(main(p)) + 1, 0, { ...main(p), id: 'over', clips: [clip(moving, 'o', { sourceOverride: { path: alphaFile, kind: 'backgroundRemoved', hasAlpha: true }, effects: [effect()] })] })
   })
   const at = (n: number, x: number, y: number) => [...f[n].subarray((y * W + x) * 3, (y * W + x) * 3 + 3)]
   check(`an overlay stays see-through: ${at(30, 600, 20)}`, f.length === 60 && at(30, 600, 20).every((v) => Math.abs(v - 0x30) < 6))
 }
 {
-  const f = await render('looks', (p) => (main(p).clips = [clip(moving, 'c', { effects: [effect({ color: 1, labelColor: 0.24, filter: 0.7, texture: 0.3, trails: 0.6, speed: 0.55 })] })]))
-  check(`the full look renders: ${f.length} frames`, f.length === 60)
+  // Nothing but the boxes may change: away from the square the picture stays as it was.
+  const bare = await render('bare', (p) => (main(p).clips = [clip(moving, 'c')]))
+  const f = await render('looks', (p) => (main(p).clips = [clip(moving, 'c', { effects: [createEffect('moveTrack', 'fx')] })]))
+  let worst = 0
+  for (let n = 0; n < f.length; n++) for (let i = 0; i < W * 90 * 3; i++) worst = Math.max(worst, Math.abs(f[n][i] - bare[n][i]))
+  check(`the default look leaves the rest of the picture alone: ${f.length} frames, largest difference ${worst}`, f.length === 60 && worst < 6)
 }
 console.log(failed ? `\n${failed} checks failed` : '\nAll Move Track checks passed')
 process.exit(failed ? 1 : 0)

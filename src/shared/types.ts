@@ -311,7 +311,7 @@ export type ClipEffectType =
   | 'explosion' // fireball burst overlay (CapCut "Explosion"), see shared/effects.ts
   | 'zoomBlur' // streaks out from the centre, strongest halfway through, see shared/zoomBlur.ts
   | 'pixelStretch' // one row or column of pixels pulled out into streaks, see shared/pixelStretch.ts
-  | 'moveTrack' // boxes with position labels on whatever moves, see shared/moveTrack.ts
+  | 'moveTrack' // boxes on whatever moves, see shared/moveTrack.ts
   | 'choppy' // sticks on frames at uneven moments, with a slow-shutter smear, see shared/choppy.ts
 
 export interface ClipEffect {
@@ -434,13 +434,9 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
       { key: 'speed', label: 'Speed', min: 0, max: 1, step: 0.01, default: 0.55 },
       { key: 'count', label: 'Number of boxes', min: 0, max: 1, step: 0.01, default: 0.7 },
       { key: 'size', label: 'Box size', min: 0, max: 1, step: 0.01, default: 0.3 },
-      // The colour sliders go round the colour wheel; the right end is white.
+      // Goes round the colour wheel; the right end is white.
       { key: 'color', label: 'Box color', min: 0, max: 1, step: 0.01, default: 0.98 },
-      { key: 'labelColor', label: 'Label color', min: 0, max: 1, step: 0.01, default: 0.24 },
-      { key: 'opacity', label: 'Box opacity', min: 0, max: 1, step: 0.01, default: 1 },
-      { key: 'trails', label: 'Trails', min: 0, max: 1, step: 0.01, default: 0.2 },
-      { key: 'filter', label: 'Filter', min: 0, max: 1, step: 0.01, default: 0.7 },
-      { key: 'texture', label: 'VHS static', min: 0, max: 1, step: 0.01, default: 0.2 }
+      { key: 'opacity', label: 'Box opacity', min: 0, max: 1, step: 0.01, default: 1 }
     ]
   },
   {

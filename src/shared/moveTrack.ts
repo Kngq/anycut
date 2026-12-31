@@ -1,11 +1,10 @@
 /**
- * Move Track: hollow boxes with position labels sit on whatever is moving, over an optional trail,
- * tint and VHS static. Original code; the look is modelled on CapCut's effect of that name.
+ * Move Track: plain hollow boxes sit on whatever is moving, and nothing else is drawn. Original code.
  *
- * Boxes are found in a small gray copy of the picture (gridSize) and stay put for holdSeconds. Apart
- * from the trail and the loss of colour, everything drawn is a list of filled polygons, so preview
- * (drawMoveTrack, on the canvas) and export (moveTrackAss, a file for ffmpeg's `ass` filter) paint the
- * same shapes. Export first runs ffmpeg once just to get the small gray frames (moveTrackProbeArgs).
+ * Boxes are found in a small gray copy of the picture (gridSize) and stay put for holdSeconds. They are
+ * a list of filled polygons, so preview (drawMoveTrack, on the canvas) and export (moveTrackAss, a file
+ * for ffmpeg's `ass` filter) paint the same shapes. Export first runs ffmpeg once just to get the small
+ * gray frames (moveTrackProbeArgs).
  *
  * Paused after a jump there is no earlier picture to compare with, so the busiest parts get the boxes.
  */
@@ -100,93 +99,19 @@ export function sliderColor(v: number): string {
 }
 
 const rect = (x: number, y: number, w: number, h: number) => [x, y, x + w, y, x + w, y + h, x, y + h]
-/** 3 × 5 pixel digits, one row per octal digit. */
-const GLYPHS: Record<string, string> = { '0': '75557', '1': '26227', '2': '71747', '3': '71717', '4': '55711', '5': '74717', '6': '74757', '7': '71122', '8': '75757', '9': '75717', '.': '00002', ',': '00024' }
 
-/** Outlines, the X that about half the boxes carry, and each box's position above it. */
-export function boxShapes(boxes: Box[], w: number, h: number, look: { color: number; labelColor: number; opacity: number }): Shape[] {
+/** The outline of each box. */
+export function boxShapes(boxes: Box[], w: number, h: number, look: { color: number; opacity: number }): Shape[] {
   const line = Math.max(1, Math.round(Math.max(w, h) / 960))
-  const dot = Math.max(1, Math.round(Math.max(w, h) / 640))
-  const slant = Math.max(1, Math.round(line * 1.4))
-  const lines: number[][] = []
-  const labels: number[][] = []
-  for (const b of boxes) {
+  const polys = boxes.flatMap((b) => {
     const [x, y, bw, bh] = [b.x * w, b.y * h, b.w * w, b.h * h].map(Math.round)
-    lines.push(rect(x, y, bw, line), rect(x, y + bh - line, bw, line), rect(x, y, line, bh), rect(x + bw - line, y, line, bh))
-    if (hash(Math.round(b.x * 500), Math.round(b.y * 500), 2) < 0.5) {
-      lines.push([x, y, x + slant, y, x + bw, y + bh, x + bw - slant, y + bh], [x + bw - slant, y, x + bw, y, x + slant, y + bh, x, y + bh])
-    }
-    // Too small to read on the effect's card.
-    if (Math.max(w, h) >= 300) labels.push(...labelRects(`${b.x.toFixed(2)},${b.y.toFixed(2)}`, x, y - 7 * dot, dot))
-  }
-  const alpha = clamp(look.opacity)
-  return [
-    { polys: lines, color: sliderColor(look.color), alpha },
-    { polys: labels, color: sliderColor(look.labelColor), alpha }
-  ].filter((s) => s.polys.length > 0 && s.alpha > 0)
-}
-
-function labelRects(text: string, x: number, y: number, dot: number): number[][] {
-  const out: number[][] = []
-  ;[...text].forEach((ch, i) => {
-    ;[...GLYPHS[ch]].forEach((digit, row) => {
-      const bits = Number(digit)
-      for (let c = 0; c < 3; c++) {
-        if (!(bits & (4 >> c)) || (c > 0 && bits & (8 >> c))) continue // off, or already in the run
-        let run = 1
-        while (c + run < 3 && bits & (4 >> (c + run))) run++
-        out.push(rect(x + (i * 4 + c) * dot, y + row * dot, run * dot, dot))
-      }
-    })
+    return [rect(x, y, bw, line), rect(x, y + bh - line, bw, line), rect(x, y, line, bh), rect(x + bw - line, y, line, bh)]
   })
-  return out
+  const alpha = clamp(look.opacity)
+  return polys.length && alpha > 0 ? [{ polys, color: sliderColor(look.color), alpha }] : []
 }
 
-/** The static changes this often. */
-export const STATIC_FPS = 15
-
-/** What stays the same throughout: the tint and the scan lines. */
-export function backdropShapes(w: number, h: number, filter: number, texture: number): Shape[] {
-  const shapes: Shape[] = []
-  if (filter > 0) shapes.push({ polys: [rect(0, 0, w, h)], color: '#004a46', alpha: 0.32 * clamp(filter) })
-  if (texture > 0) {
-    const pitch = Math.max(3, Math.round(h / 180))
-    const polys: number[][] = []
-    for (let y = 0; y < h; y += pitch) polys.push(rect(0, y, w, Math.max(1, Math.round(pitch / 3))))
-    shapes.push({ polys, color: '#000000', alpha: 0.5 * clamp(texture) })
-  }
-  return shapes
-}
-
-/** One moment of VHS static: a flicker of the light, and short dashes crowded into two bands. */
-export function staticShapes(tick: number, w: number, h: number, texture: number): Shape[] {
-  const a = clamp(texture)
-  if (a <= 0) return []
-  const light = hash(tick, 11) * 2 - 1
-  const shapes: Shape[] = [{ polys: [rect(0, 0, w, h)], color: light > 0 ? '#ffffff' : '#000000', alpha: 0.35 * a * Math.abs(light) }]
-  const colors = ['#ffffff', '#c8d8ff', '#ff5060']
-  const polys: number[][][] = colors.map(() => [])
-  const thick = Math.max(1, Math.round(h / 540))
-  for (let i = 0; i < 90; i++) {
-    const band = i % 3
-    const at = band === 2 ? hash(tick, i, 3) : hash(tick, band, 4) + (hash(tick, i, 3) - 0.5) * (band ? 0.03 : 0.12)
-    const len = Math.max(2, Math.round(w * (0.004 + 0.05 * hash(tick, i, 5) ** 3)))
-    const x = Math.round(hash(tick, i, 6) * w)
-    const y = Math.round(at * h)
-    if (y < 0 || y > h - thick) continue
-    const c = hash(tick, i, 7)
-    polys[c < 0.7 ? 0 : c < 0.88 ? 1 : 2].push(rect(x, y, Math.min(len, w - x), thick))
-  }
-  colors.forEach((color, i) => polys[i].length && shapes.push({ polys: polys[i], color, alpha: 0.8 * a }))
-  return shapes
-}
-
-/** How long a trail lasts: it fades to a third in this many seconds. */
-export const trailSeconds = (trails: number) => 0.2 * clamp(trails)
-/** How much colour is left. */
-export const saturationLeft = (filter: number) => 1 - 0.45 * clamp(filter)
-
-const boxLook = (e: ClipEffect) => ({ color: effectParam(e, 'color'), labelColor: effectParam(e, 'labelColor'), opacity: effectParam(e, 'opacity') })
+const boxLook = (e: ClipEffect) => ({ color: effectParam(e, 'color'), opacity: effectParam(e, 'opacity') })
 const boxOpts = (e: ClipEffect, bucket: number) => ({ count: effectParam(e, 'count'), size: effectParam(e, 'size'), bucket })
 
 // ── Preview ──
@@ -197,7 +122,6 @@ interface Live {
   cur: Uint8Array
   prev: Uint8Array | null
   sampledAt: number
-  trail: CanvasRenderingContext2D | null
 }
 const live = new Map<string, Live>()
 let small: CanvasRenderingContext2D | null = null
@@ -231,44 +155,20 @@ export function drawMoveTrack(ctx: CanvasRenderingContext2D, e: ClipEffect, r: {
   if (!s || s.bucket !== bucket || dt < 0 || dt >= 0.25 || (dt === 0 && now - s.sampledAt > 400)) {
     const same = s && s.bucket === bucket && dt === 0
     const prev = same ? s!.prev : s && rolling ? s.cur : null
-    s = { t: localT, bucket, cur: sampleGray(ctx.canvas, sx, sy, sw, sh), prev, sampledAt: now, trail: s?.trail ?? null }
+    s = { t: localT, bucket, cur: sampleGray(ctx.canvas, sx, sy, sw, sh), prev, sampledAt: now }
     live.delete(e.id)
     live.set(e.id, s)
     if (live.size > 16) live.delete(live.keys().next().value as string)
   }
   s.t = localT
 
-  const tau = trailSeconds(effectParam(e, 'trails'))
-  if (tau > 0.005 && dt !== 0) {
-    const [tw, th] = [Math.round(sw), Math.round(sh)]
-    s.trail ??= document.createElement('canvas').getContext('2d')!
-    const fresh = s.trail.canvas.width !== tw || s.trail.canvas.height !== th
-    if (fresh) {
-      s.trail.canvas.width = tw
-      s.trail.canvas.height = th
-    }
-    s.trail.globalAlpha = fresh || !rolling ? 1 : 1 - Math.exp(-dt / tau)
-    s.trail.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, tw, th)
-    if (rolling && !fresh) ctx.drawImage(s.trail.canvas, 0, 0, tw, th, r.x, r.y, r.w, r.h)
-  }
-
-  const [filter, texture] = [effectParam(e, 'filter'), effectParam(e, 'texture')]
   ctx.save()
   ctx.beginPath()
   ctx.rect(r.x, r.y, r.w, r.h)
   ctx.clip()
-  if (filter > 0) {
-    ctx.save()
-    ctx.globalAlpha = 1 - saturationLeft(filter)
-    ctx.globalCompositeOperation = 'saturation'
-    ctx.fillStyle = 'hsl(0,0%,50%)'
-    ctx.fillRect(r.x, r.y, r.w, r.h)
-    ctx.restore()
-  }
   ctx.translate(r.x, r.y)
   const boxes = detectBoxes(s.cur, s.prev, grid.w, grid.h, boxOpts(e, bucket))
-  const shapes = [...backdropShapes(r.w, r.h, filter, texture), ...staticShapes(Math.floor(localT * STATIC_FPS + 1e-4), r.w, r.h, texture), ...boxShapes(boxes, r.w, r.h, boxLook(e))]
-  for (const { polys, color, alpha } of shapes) {
+  for (const { polys, color, alpha } of boxShapes(boxes, r.w, r.h, boxLook(e))) {
     ctx.globalAlpha = alpha
     ctx.fillStyle = color
     ctx.beginPath()
@@ -284,25 +184,10 @@ export function drawMoveTrack(ctx: CanvasRenderingContext2D, e: ClipEffect, r: {
 
 // ── Export ──
 
-/** Trail and loss of colour, as filters. Each frame weighs as much as in the preview's fading trail. */
-export function moveTrackFilters(e: ClipEffect, fps: number): string[] {
-  const out: string[] = []
-  const tau = trailSeconds(effectParam(e, 'trails'))
-  const frames = Math.min(24, Math.ceil(3 * tau * fps) + 1)
-  if (tau > 0.005 && frames > 1) {
-    const weights = Array.from({ length: frames }, (_, i) => Math.exp(-(frames - 1 - i) / fps / tau).toFixed(4))
-    out.push(`tmix=frames=${frames}:weights='${weights.join(' ')}'`)
-  }
-  const left = saturationLeft(effectParam(e, 'filter'))
-  if (left < 1) out.push(`hue=s=${left.toFixed(3)}`)
-  return out
-}
-
-/** The shapes of `frames` frames as an .ass file. `gray` holds their small gray pictures, one after
+/** The boxes of `frames` frames as an .ass file. `gray` holds their small gray pictures, one after
  *  the other; without it there are no boxes. */
 export function moveTrackAss(e: ClipEffect, w: number, h: number, fps: number, frames: number, gray: Uint8Array | undefined): string {
   const speed = effectParam(e, 'speed')
-  const texture = effectParam(e, 'texture')
   const lines: string[] = []
   // Half a frame early, so rounding to ASS's hundredths can't move a change to another frame.
   const stamp = (n: number) => {
@@ -328,8 +213,6 @@ export function moveTrackAss(e: ClipEffect, w: number, h: number, fps: number, f
       from = to
     }
   }
-  add(0, 0, frames + 2, backdropShapes(w, h, effectParam(e, 'filter'), texture))
-  if (texture > 0) stretches((n) => Math.floor((n / fps) * STATIC_FPS + 1e-4), (tick, from, to) => add(10, from, to, staticShapes(tick, w, h, texture)))
   const grid = gridSize(w, h)
   const size = grid.w * grid.h
   if (gray) {
@@ -337,7 +220,7 @@ export function moveTrackAss(e: ClipEffect, w: number, h: number, fps: number, f
     stretches((n) => bucketAt(n / fps, speed), (bucket, from, to) => {
       const cur = gray.subarray(from * size, (from + 1) * size)
       if (cur.length < size) return
-      add(20, from, to, boxShapes(detectBoxes(cur, prev, grid.w, grid.h, boxOpts(e, bucket)), w, h, boxLook(e)))
+      add(0, from, to, boxShapes(detectBoxes(cur, prev, grid.w, grid.h, boxOpts(e, bucket)), w, h, boxLook(e)))
       prev = cur
     })
   }

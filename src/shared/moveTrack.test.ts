@@ -25,19 +25,20 @@ describe('move track', () => {
     expect(sliderColor(0.98)).toBe('#ffffff')
     expect(sliderColor(0)).toBe('#ff0000')
   })
-  it('draws finite shapes', () => {
-    const shapes = boxShapes([{ x: 0.2, y: 0.3, w: 0.1, h: 0.1 }], 1920, 1080, { color: 1, labelColor: 0.24, opacity: 1 })
-    expect(shapes).toHaveLength(2)
-    expect(shapes.every((s) => s.polys.flat().every(Number.isFinite))).toBe(true)
+  it('draws only the four sides of each box', () => {
+    const [shape, ...rest] = boxShapes([{ x: 0.2, y: 0.3, w: 0.1, h: 0.1 }], 1000, 1000, { color: 1, opacity: 1 })
+    expect(rest).toEqual([])
+    expect(shape.polys).toHaveLength(4)
+    const [xs, ys] = [0, 1].map((o) => shape.polys.flat().filter((_, i) => i % 2 === o))
+    expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]).toEqual([200, 300, 300, 400])
   })
   it('the probe run keeps only the filters it needs', () => {
     const args = moveTrackProbeArgs({ inputs: ['-i', 'a'], filters: ['[0:v]scale=2:2[a]', '[a]split[on][c]', '[c]format=gray[p]', '[on]hue[v]', '[0:a]anull[s]'], probes: [{ label: 'p' }] }, ['/x'])
     expect(args[args.indexOf('-filter_complex') + 1]).toBe('[0:v]scale=2:2[a];[a]split[on][c];[on]nullsink;[c]format=gray[p]')
   })
-  it('the export file covers every frame without boxes when there are no frames to look at', () => {
+  it('the export file is valid but draws nothing when there are no frames to look at', () => {
     const ass = moveTrackAss(createEffect('moveTrack', 'e'), 320, 240, 30, 30, undefined)
     expect(ass).toContain('PlayResX: 320')
-    expect(ass).toMatch(/Dialogue: 0,0:00:00\.00,0:00:01\.05/)
-    expect(ass).not.toContain('Dialogue: 20,')
+    expect(ass).not.toContain('Dialogue:')
   })
 })
