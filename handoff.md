@@ -949,6 +949,7 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
 - `src/shared/moveTrack.ts` holds everything. Boxes come from a 96 px gray copy of the picture, compared with the one
   from the previous placing. They are one list of polygons that the preview fills on the canvas and export writes to an
   `.ass` file for ffmpeg's `ass` filter.
+- A box that would mostly cover, or be covered by, one already placed is left out, so the number can stay below the slider's.
 - Export runs ffmpeg twice when a project uses it: `buildFfmpegPlan(…, { moveTracks: 'probe' })` +
   `moveTrackProbeArgs` write the small gray frames, and those go back in as `moveTracks` (`electron/main/export.ts`).
   A plan built without them draws the effect without boxes.
