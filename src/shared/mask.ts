@@ -169,15 +169,18 @@ export interface FramePlacement {
   h: number
   rot: number
   flipH: boolean
+  /** The clip's stretch; w and h are without it. */
+  sx?: number
+  sy?: number
 }
 
-/** Canvas point → point in the clip's own frame, in canvas-sized pixels from the frame's top left. */
+/** Canvas point → point in the clip's own (unstretched) frame, in canvas-sized pixels from the frame's top left. */
 export function canvasToFrame(f: FramePlacement, px: number, py: number): { x: number; y: number } {
   const a = (-f.rot * Math.PI) / 180
   const dx = px - f.cx
   const dy = py - f.cy
-  const x = dx * Math.cos(a) - dy * Math.sin(a)
-  const y = dx * Math.sin(a) + dy * Math.cos(a)
+  const x = (dx * Math.cos(a) - dy * Math.sin(a)) / (f.sx ?? 1)
+  const y = (dx * Math.sin(a) + dy * Math.cos(a)) / (f.sy ?? 1)
   return { x: (f.flipH ? -x : x) + f.w / 2, y: y + f.h / 2 }
 }
 

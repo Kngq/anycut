@@ -34,6 +34,32 @@
 .pv-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
 .pv-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
 
+/* Side handles: stretch the clip along one axis. */
+.pv-side {
+  position: absolute;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.pv-side.e, .pv-side.w { top: 50%; width: 6px; height: 18px; margin: -9px 0 0 -3px; cursor: ew-resize; }
+.pv-side.n, .pv-side.s { left: 50%; width: 18px; height: 6px; margin: -3px 0 0 -9px; cursor: ns-resize; }
+.pv-side.e { left: 100%; }
+.pv-side.w { left: 0; }
+.pv-side.n { top: 0; }
+.pv-side.s { top: 100%; }
+/* An easier target than the bar itself. */
+.pv-side::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+/* A split-screen side fills its place, so it can't be stretched. */
+.pv-sel[data-split] .pv-side,
+.pv-sel[data-short] .pv-side.e,
+.pv-sel[data-short] .pv-side.w,
+.pv-sel[data-narrow] .pv-side.n,
+.pv-sel[data-narrow] .pv-side.s { display: none; }
+
 /* Rotate knob under the selection (CapCut's player): turns with the clip. Text has no rotation. */
 .pv-rotate {
   position: absolute;

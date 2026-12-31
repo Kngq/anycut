@@ -56,7 +56,7 @@ iPhones record in HEVC, often in HDR (Dolby Vision). Converting those clips to H
 - **Muffled sound:** one click makes a clip's music sound like it's coming through a wall, with a strength slider.
 - **Sound:** voiceover recording, noise reduction, even loudness, and beat markers.
 - **Speed:** constant speed, speed curves with presets (Montage, Hero, Bullet, Jump cut, Flash in/out), reverse, freeze frame, and an option to change the audio pitch with the speed.
-- **Look:** more than 50 colour filters with an intensity slider, Adjust (colour, light, HSL, curves, imported LUTs), effects (blur, shake, zoom, zoom blur, vignette, grain and more) on one clip or as a layer over several, transitions, split screen, green screen, masks, blend modes, crop, rotate, flip.
+- **Look:** more than 50 colour filters with an intensity slider, Adjust (colour, light, HSL, curves, imported LUTs), effects (blur, shake, zoom, zoom blur, vignette, grain and more) on one clip or as a layer over several, transitions, split screen, green screen, masks, blend modes, crop, rotate, flip, and stretch in width or height.
 - **Motion:** In / Out / Combo animations (zoom, slide, pop, shake, pulse…), keyframes you edit on the preview and timeline, motion tracking for text and pictures, stabilizing, and optical-flow motion blur.
 - **Text and captions:** styled text, plus automatic captions transcribed on your machine (Whisper), and subtitle files in and out (.srt, .vtt).
 - **Click a subject (macOS 15+):** hover to see what would be picked, then click it or draw around it to keep or remove just that person, object, face or hand. It is followed through the whole clip, on your Mac.

@@ -9,7 +9,7 @@ import { getParsedLut } from '../state/lutStore'
 import { useProjectStore } from '../state/projectStore'
 import type { Clip, ClipTransform, MediaAsset, MediaClip, Project, Track } from '@shared/types'
 import { clipVolumeAt, editTransformAt, transformAt } from '@shared/keyframes'
-import { clipAudioFadeGain, clipFadeGain, clipSpeedAt, interpolateTransform, isFullCrop, projectDuration, sourceTimeFor, formatMMSS } from '@shared/types'
+import { clipAudioFadeGain, clipFadeGain, clipSpeedAt, interpolateTransform, isFullCrop, projectDuration, sourceTimeFor, stretchOf, formatMMSS } from '@shared/types'
 import { applyPostEffects, effectGeometry } from '@shared/effects'
 import { choppyEffect, choppyHeldFrame, choppySmearFrames } from '@shared/choppy'
 import { choppyFrame } from '../choppyFrames'
@@ -32,7 +32,7 @@ import { SplitDivider } from './SplitScreen'
 import { activeEffectClips, pictureTracks } from '@shared/effectLayers'
 import MaskHandles, { type MaskHandlesRef } from './MaskHandles'
 import SubjectPicker, { type SubjectPickerRef } from './SubjectPicker'
-import { pointInBox, scaleTransform, snapAxis, type CanvasBox } from '@shared/transformEdit'
+import { boxPoint, dragStretch, pointInBox, scaleTransform, snapAxis, type CanvasBox } from '@shared/transformEdit'
 import { useCropEditor } from './CropDialog'
 import { muffleCutoff, MUFFLE_Q_DB } from '@shared/muffle'
 import { playableCleanup, reportMissingCleanup } from '../state/audioCleanupStore'
@@ -80,10 +80,14 @@ const AUDIO_START_MAX_MS = 500
 /** Upper bound on the output delay we compensate for (seconds), in case a device reports nonsense. */
 const MAX_SOUND_LEAD = 0.5
 
-/** An in-progress preview gesture: moving a clip, or scaling it from a corner handle. */
+/** Sides of the selection shorter than this (CSS px) have no stretch handle. */
+const MIN_SIDE_PX = 30
+
+/** An in-progress preview gesture: moving a clip, scaling it from a corner handle, stretching it from
+ *  a side handle, or turning it. */
 interface PreviewDrag {
   clipId: string
-  mode: 'move' | 'scale' | 'rotate'
+  mode: 'move' | 'scale' | 'stretchX' | 'stretchY' | 'rotate'
   kind: 'media' | 'text'
   /** Project before the gesture, recorded as one undo step on release. */
   before: Project
@@ -153,7 +157,8 @@ function findActiveMedia(
 }
 
 /** Draws media "contain"-fit within the canvas, then scaled and re-centered by the clip's
- *  (possibly keyframed) transform: `scale` enlarges around the fit size, `x`/`y` (0-1) move
+ *  (possibly keyframed) transform: `scale` enlarges around the fit size, `stretchX`/`stretchY` widen
+ *  or heighten the frame before it's rotated, `x`/`y` (0-1) move
  *  the center away from the canvas middle. Clip effects are folded in: geometry effects
  *  (shake/Ken Burns) adjust the draw scale/center before `drawImage`, and pixel effects
  *  (blur/vignette/grain/B&W/flash/mirror) are applied to the drawn region afterward via
@@ -166,7 +171,7 @@ export function drawContain(
   canvasW: number,
   canvasH: number,
   alpha: number,
-  transform: { x: number; y: number; scale: number; rotation?: number; flipH?: boolean },
+  transform: { x: number; y: number; scale: number; stretchX?: number; stretchY?: number; rotation?: number; flipH?: boolean },
   effects: MediaClip['effects'],
   localT: number,
   clipDuration: number,
@@ -189,8 +194,9 @@ export function drawContain(
   const ownEffects = !!look?.overlay && layered
   const geo = effectGeometry(ownEffects ? undefined : effects, localT, clipDuration)
   const fit = Math.min(canvasW / mw, canvasH / mh) * transform.scale * geo.scale
-  const w = mw * fit
-  const h = mh * fit
+  const { sx: wide, sy: tall } = stretchOf(transform)
+  const w = mw * fit * wide
+  const h = mh * fit * tall
   const cx = canvasW * (transform.x + geo.dx)
   const cy = canvasH * (transform.y + geo.dy)
   const rotation = transform.rotation ?? 0
@@ -231,7 +237,9 @@ export function drawContain(
     }
   }
   if (layered) {
-    const own = renderClipLayer(img, { x: isx, y: isy, w: imw, h: imh }, Math.abs(w), Math.abs(h), Math.max(canvasW, canvasH), look!, effects, localT, clipDuration)
+    // In the clip's own proportions, as export does it; the draw below stretches the result.
+    const size = fit * Math.max(wide, tall)
+    const own = renderClipLayer(img, { x: isx, y: isy, w: imw, h: imh }, mw * size, mh * size, Math.max(canvasW, canvasH), look!, effects, localT, clipDuration)
     img = own.canvas
     isx = isy = 0
     imw = own.w
@@ -541,7 +549,8 @@ export default function Preview() {
     if (clip.kind === 'text') {
       const b = textBlockBounds.get(clip.id)
       if (!b) return null
-      return { cx: b.x + b.w / 2, cy: b.y + b.h / 2, w: b.w, h: b.h, rot: transformAt(clip.transform, t - clip.start).rotation }
+      const tf = transformAt(clip.transform, t - clip.start)
+      return { cx: b.x + b.w / 2, cy: b.y + b.h / 2, w: b.w, h: b.h, rot: tf.rotation, ...stretchOf(tf) }
     }
     if (clip.kind !== 'media') return null
     const asset = project.assets.find((a) => a.id === clip.assetId)
@@ -553,7 +562,8 @@ export default function Preview() {
     const mh = Math.max(1, size.h * c.h)
     const tf = interpolateTransform(clipTransform(project, clip), t - clip.start)
     const fit = Math.min(W / mw, H / mh) * tf.scale
-    return { cx: W * tf.x, cy: H * tf.y, w: mw * fit, h: mh * fit, rot: tf.rotation ?? clip.transform.rotation ?? 0 }
+    const { sx, sy } = stretchOf(tf)
+    return { cx: W * tf.x, cy: H * tf.y, w: mw * fit * sx, h: mh * fit * sy, rot: tf.rotation ?? clip.transform.rotation ?? 0, sx, sy }
   }
 
   /** Clips under canvas point (px, py) at time t, topmost first: text (always drawn last), then
@@ -622,6 +632,9 @@ export default function Preview() {
     } else {
       const w = Math.abs(box.w) * k
       const h = Math.abs(box.h) * k
+      // A side too short for a handle between its corners goes without.
+      selBoxRef.current?.toggleAttribute('data-short', h < MIN_SIDE_PX)
+      selBoxRef.current?.toggleAttribute('data-narrow', w < MIN_SIDE_PX)
       setCss(
         selBoxRef.current,
         `left:${(box.cx * k - w / 2).toFixed(1)}px;top:${(box.cy * k - h / 2).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;transform:rotate(${box.rot}deg)`
@@ -682,7 +695,7 @@ export default function Preview() {
 
   /** Press on the preview: pick the clip under the pointer (keeping the current selection when
    *  the press is inside it, so a clip under an overlay can still be dragged), then drag to move
-   *  it or, from a corner handle, to scale it. Clicking empty canvas deselects. */
+   *  it or, from a corner or side handle, to scale or stretch it. Clicking empty canvas deselects. */
   function onOverlayPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return
     const state = useProjectStore.getState()
@@ -697,11 +710,12 @@ export default function Preview() {
     if (startKeyframeDot(e, px, py)) return
     const t = state.playhead
     const corner = (e.target as HTMLElement).closest('[data-corner]') !== null
+    const side = (e.target as HTMLElement).closest('[data-side]')?.getAttribute('data-side') as 'stretchX' | 'stretchY' | null | undefined
     const rotateKnob = (e.target as HTMLElement).closest('[data-rotate]') !== null
     const selected = state.selectedClipId ? findClipById(project, state.selectedClipId) : null
     const selectedBox = selected ? clipBoxAt(project, selected, t) : null
     let target: Clip | null = null
-    if (selected && selectedBox && (corner || rotateKnob || pointInBox(selectedBox, px, py, 2 / k))) target = selected
+    if (selected && selectedBox && (corner || side || rotateKnob || pointInBox(selectedBox, px, py, 2 / k))) target = selected
     else target = clipsUnder(project, t, px, py)[0] ?? null
     if (!target) {
       if (state.selectedClipId) state.selectClip(null)
@@ -713,7 +727,7 @@ export default function Preview() {
     if (target.kind === 'media' && target.split) return dragPane(e, target, box, corner && target === selected, px, py)
     dragRef.current = {
       clipId: target.id,
-      mode: target === selected && rotateKnob ? 'rotate' : corner && target === selected ? 'scale' : 'move',
+      mode: target !== selected ? 'move' : rotateKnob ? 'rotate' : corner ? 'scale' : side ?? 'move',
       kind: target.kind === 'text' ? 'text' : 'media',
       before: project,
       start: target.transform,
@@ -770,8 +784,11 @@ export default function Preview() {
     const box = clip && clipBoxAt(state.project, clip, state.playhead)
     if (!clip || !kf || !box) return false
     const shown = transformAt(clip.transform, state.playhead - clip.start)
-    const { x: cx, y: cy } = centreOnCanvas(clip.kind, kf, state.project.canvas, { w: box.w / shown.scale, h: box.h / shown.scale })
-    const grow = kf.scale / shown.scale
+    const now = stretchOf(shown)
+    const { sx, sy } = stretchOf({ stretchX: kf.stretchX ?? clip.transform.stretchX, stretchY: kf.stretchY ?? clip.transform.stretchY })
+    const w1 = box.w / shown.scale / now.sx
+    const h1 = box.h / shown.scale / now.sy
+    const { x: cx, y: cy } = centreOnCanvas(clip.kind, { ...kf, stretchX: sx, stretchY: sy }, state.project.canvas, { w: w1, h: h1 })
     if (state.isPlaying) state.setIsPlaying(false)
     useKeyframeSelection.setState({ selected: { clipId: clip.id, kind: 'transform', time: kf.time } })
     seekInClip(clip, kf.time)
@@ -783,7 +800,7 @@ export default function Preview() {
       start: clip.transform,
       localT: kf.time,
       duration: clip.duration,
-      box: { cx, cy, w: box.w * grow, h: box.h * grow, rot: kf.rotation ?? 0 },
+      box: { cx, cy, w: w1 * kf.scale * sx, h: h1 * kf.scale * sy, rot: kf.rotation ?? 0 },
       px,
       py,
       clientX: e.clientX,
@@ -844,6 +861,19 @@ export default function Preview() {
         const d0 = Math.hypot(drag.px - drag.box.cx, drag.py - drag.box.cy)
         const d1 = Math.hypot(qx - drag.box.cx, qy - drag.box.cy)
         apply({ scale: scaleTransform({ ...from }, d1 / Math.max(d0, 1)).scale })
+        return
+      }
+      if (drag.mode === 'stretchX' || drag.mode === 'stretchY') {
+        // The pulled side follows the pointer along the clip's own axis; the opposite one mirrors it,
+        // so the clip stays centred, as with the corners.
+        const wide = drag.mode === 'stretchX'
+        const p0 = boxPoint(drag.box, drag.px, drag.py)
+        const p1 = boxPoint(drag.box, qx, qy)
+        const l0 = wide ? p0.lx : p0.ly
+        const l1 = (wide ? p1.lx : p1.ly) * Math.sign(l0 || 1)
+        const { sx, sy } = stretchOf(from)
+        const { value } = wide ? dragStretch(sx, sy, from.scale, Math.abs(l0), l1) : dragStretch(sy, sx, from.scale, Math.abs(l0), l1)
+        apply({ [drag.mode]: value })
         return
       }
       const sx = snapAxis(drag.box.cx + qx - drag.px, W / 2, SNAP_PX / g.k)
@@ -1462,6 +1492,9 @@ export default function Preview() {
         <div ref={selBoxRef} className="pv-sel" style={{ display: 'none' }}>
           {(['nw', 'ne', 'sw', 'se'] as const).map((c) => (
             <div key={c} className={`pv-handle ${c}`} data-corner={c} />
+          ))}
+          {(['e', 'w', 'n', 's'] as const).map((c) => (
+            <div key={c} className={`pv-side ${c}`} data-side={c === 'e' || c === 'w' ? 'stretchX' : 'stretchY'} title={c === 'e' || c === 'w' ? 'Drag to stretch sideways' : 'Drag to stretch up and down'} />
           ))}
           <div className="pv-rotate" data-rotate title="Rotate (Shift: 15° steps)">
             <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">

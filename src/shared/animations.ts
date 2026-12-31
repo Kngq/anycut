@@ -295,7 +295,9 @@ export function animatedTransform(clip: Pick<MediaClip, 'animations' | 'duration
         y: r6(base.y + a.dy),
         scale: r6(Math.max(0.02, base.scale * a.scale)),
         opacity: r6(clamp01(base.opacity * a.opacity)),
-        ...(base.rotation !== undefined ? { rotation: r6(base.rotation) } : {})
+        ...(base.rotation !== undefined ? { rotation: r6(base.rotation) } : {}),
+        ...(base.stretchX !== undefined ? { stretchX: r6(base.stretchX) } : {}),
+        ...(base.stretchY !== undefined ? { stretchY: r6(base.stretchY) } : {})
       }
     })
   return { ...clip.transform, keyframes }

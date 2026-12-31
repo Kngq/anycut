@@ -47,8 +47,8 @@ export function popshotClips(project: Project): MediaClip[] {
 
 /** `transform` held as it is when the clip starts. */
 export function openingTransform(transform: ClipTransform): ClipTransform {
-  const { x, y, scale, rotation } = interpolateTransform(transform, 0)
-  return { x, y, scale, opacity: 1, rotation: rotation ?? transform.rotation, flipH: transform.flipH }
+  const { x, y, scale, rotation, stretchX, stretchY } = interpolateTransform(transform, 0)
+  return { x, y, scale, stretchX, stretchY, opacity: 1, rotation: rotation ?? transform.rotation, flipH: transform.flipH }
 }
 
 /** Export form. `mask` is a stream holding the cut-out's shape in its brightness, placed on the canvas

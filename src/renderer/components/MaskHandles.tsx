@@ -37,10 +37,13 @@ const MaskHandles = forwardRef<MaskHandlesRef>(function MaskHandles(_props, ref)
       placeRef.current = null
       if (box && selected?.kind === 'media' && selected.mask) {
         const flipH = selected.transform.flipH ?? false
-        const w = Math.abs(box.w)
-        const h = Math.abs(box.h)
-        placeRef.current = { place: { cx: box.cx, cy: box.cy, w, h, rot: box.rot, flipH }, k }
-        css = `left:${((box.cx - w / 2) * k).toFixed(1)}px;top:${((box.cy - h / 2) * k).toFixed(1)}px;width:${(w * k).toFixed(1)}px;height:${(h * k).toFixed(1)}px;transform:rotate(${box.rot}deg)${flipH ? ' scaleX(-1)' : ''}`
+        // The mask belongs to the unstretched frame and is stretched with it, as preview and export
+        // draw it. layers.css undoes the stretch on the handles through --sx / --sy.
+        const { sx = 1, sy = 1 } = box
+        const w = Math.abs(box.w) / sx
+        const h = Math.abs(box.h) / sy
+        placeRef.current = { place: { cx: box.cx, cy: box.cy, w, h, rot: box.rot, flipH, sx, sy }, k }
+        css = `left:${((box.cx - w / 2) * k).toFixed(1)}px;top:${((box.cy - h / 2) * k).toFixed(1)}px;width:${(w * k).toFixed(1)}px;height:${(h * k).toFixed(1)}px;transform:rotate(${box.rot}deg) scale(${flipH ? -sx : sx},${sy});--sx:${sx};--sy:${sy}`
         const a = Math.round((w / h) * 100) / 100
         setAspect((old) => (old === a ? old : a))
       }
@@ -106,7 +109,8 @@ function MaskShapeBox({ clip, aspect, onPointerDown }: { clip: MediaClip; aspect
         top: `${mask.y * 100}%`,
         width: band ? '100%' : `${mask.w * 100}%`,
         height: shape === 'line' ? 0 : `${mask.h * 100}%`,
-        transform: `translate(-50%, -50%) rotate(${mask.rotation}deg)`
+        transform: `translate(-50%, -50%) rotate(${mask.rotation}deg)`,
+        ['--turn' as string]: `${mask.rotation}deg`
       }}
       onPointerDown={onPointerDown}
     >

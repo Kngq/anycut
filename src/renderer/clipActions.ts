@@ -4,7 +4,7 @@
  * Finder) or other panels (transcript). Synchronous edits live in projectStore.
  */
 import { clipsRange, isolateClips } from '@shared/clipOps'
-import { interpolateTransform, type MediaAsset, type MediaClip, type TextClip, type TransformKeyframe } from '@shared/types'
+import { interpolateTransform, stretchOf, type MediaAsset, type MediaClip, type TextClip, type TransformKeyframe } from '@shared/types'
 import { drawTextClip, textBlockBounds } from './textRender'
 import { runExport } from './export/runExport'
 import { importAssets } from './media'
@@ -144,7 +144,7 @@ export async function textToImageClip(clipId: string) {
     ...text,
     textAnimations: undefined,
     tracking: undefined,
-    transform: { ...text.transform, x: base.x, y: base.y, scale: base.scale, opacity: 1, rotation: 0, keyframes: undefined }
+    transform: { ...text.transform, x: base.x, y: base.y, scale: base.scale, stretchX: undefined, stretchY: undefined, opacity: 1, rotation: 0, keyframes: undefined }
   }
   // Drawn at the playhead when it's on the text (what you see), else halfway through.
   const inside = st.playhead >= text.start && st.playhead < text.start + text.duration
@@ -218,19 +218,25 @@ export async function textToImageClip(clipId: string) {
   const kfs = text.transform.keyframes ?? []
   const staticRotation = text.transform.rotation ?? 0
   const rotation = base.rotation ?? staticRotation
-  /** The pixels' offset from the block's centre once the text is rotated about that centre. */
-  const turned = (deg: number): [number, number] => {
+  /** The pixels' offset from the block's centre once the text is stretched and rotated about that centre. */
+  const turned = (deg: number, sx: number, sy: number): [number, number] => {
     const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)]
-    return [offX * c - offY * s, offX * s + offY * c]
+    return [offX * sx * c - offY * sy * s, offX * sx * s + offY * sy * c]
   }
-  const [baseX, baseY] = turned(rotation)
+  // The picture is of the unstretched text; its clip carries the stretch.
+  const { sx: baseSx, sy: baseSy } = stretchOf(base)
+  const [baseX, baseY] = turned(rotation, baseSx, baseSy)
+  const blockX = (W - block.w * baseSx) * base.x + (block.w * baseSx) / 2
+  const blockY = cy - offY + (block.h * (baseSy - 1) * (1 - 2 * base.y)) / 2
   const keyframes: TransformKeyframe[] | undefined =
     kfs.length >= 2
       ? kfs.map((k) => {
           const r = k.scale / Math.max(1e-6, base.scale)
-          const bw = block.w * r
-          const bh = block.h * r
-          const [ox, oy] = turned(k.rotation ?? staticRotation)
+          const sx = k.stretchX ?? text.transform.stretchX ?? 1
+          const sy = k.stretchY ?? text.transform.stretchY ?? 1
+          const bw = block.w * r * sx
+          const bh = block.h * r * sy
+          const [ox, oy] = turned(k.rotation ?? staticRotation, sx, sy)
           return {
             ...k,
             x: ((W - bw) * k.x + bw / 2 + ox * r) / W,
@@ -245,7 +251,7 @@ export async function textToImageClip(clipId: string) {
     text.id,
     { ...asset, name: `Text compound ${n}${label ? ` (${label.length > 24 ? label.slice(0, 23) + '…' : label})` : ''}` },
     {
-      transform: { x: (cx - offX + baseX) / W, y: (cy - offY + baseY) / H, scale: imgScale, opacity: base.opacity, rotation, flipH: false, ...(keyframes ? { keyframes } : {}) },
+      transform: { x: (blockX + baseX) / W, y: (blockY + baseY) / H, scale: imgScale, stretchX: base.stretchX, stretchY: base.stretchY, opacity: base.opacity, rotation, flipH: false, ...(keyframes ? { keyframes } : {}) },
       ...(text.tracking ? { tracking: text.tracking } : {})
     }
   )

@@ -30,8 +30,8 @@ export const KEYFRAME_EASINGS: { id: KeyframeEasing; label: string }[] = [
 /** Volume range of a keyframe, like the volume slider (200% = 2). */
 export const MAX_VOLUME = 2
 
-/** The properties one transform keyframe holds. */
-export type TransformValues = Required<Pick<ClipTransform, 'x' | 'y' | 'scale' | 'opacity' | 'rotation'>>
+/** The properties one transform keyframe holds. The stretch only when the clip has one. */
+export type TransformValues = Required<Pick<ClipTransform, 'x' | 'y' | 'scale' | 'opacity' | 'rotation'>> & Pick<ClipTransform, 'stretchX' | 'stretchY'>
 
 interface Timed {
   time: number
@@ -328,7 +328,11 @@ export function mergeClipKeyframes(a: MediaClip, b: MediaClip, merged: MediaClip
   const cut = effectiveDuration(merged.reversed ? b : a)
   const out = { ...merged }
   if (a.transform.keyframes?.length || b.transform.keyframes?.length) {
-    const side = (c: MediaClip): Side<TransformKeyframe> => ({ kfs: c.transform.keyframes ?? [], at: (time) => ({ time, ...transformAt(c.transform, time) }) })
+    // Each clip's static stretch goes onto its keyframes: the merged clip has only one of its own.
+    const stretched = [a, b].some(({ transform: t }) => [t, ...(t.keyframes ?? [])].some((v) => v.stretchX !== undefined || v.stretchY !== undefined))
+    const pin = (c: MediaClip, k: TransformKeyframe): TransformKeyframe =>
+      stretched ? { ...k, stretchX: k.stretchX ?? c.transform.stretchX ?? 1, stretchY: k.stretchY ?? c.transform.stretchY ?? 1 } : k
+    const side = (c: MediaClip): Side<TransformKeyframe> => ({ kfs: (c.transform.keyframes ?? []).map((k) => pin(c, k)), at: (time) => pin(c, { time, ...transformAt(c.transform, time) }) })
     out.transform = { ...merged.transform, keyframes: joinTracks(side(l), side(r), cut) }
   }
   if (a.volumeKeyframes?.length || b.volumeKeyframes?.length) {

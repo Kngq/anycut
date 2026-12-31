@@ -17,7 +17,7 @@
  * Boxes are stored in the tracked video's own frame (0..1, top-left origin) against SOURCE time,
  * so speed changes, trims and later moves/scales of the video all carry the text correctly.
  */
-import { interpolateTransform, isFullCrop, sourceTimeFor, type ClipTransform, type MediaClip, type Project, type TransformKeyframe } from './types'
+import { interpolateTransform, isFullCrop, sourceTimeFor, stretchOf, type ClipTransform, type MediaClip, type Project, type TransformKeyframe } from './types'
 import { easedSampleTimes } from './keyframes'
 import { animatedTransform, animatedTransformCached } from './animations'
 
@@ -150,7 +150,8 @@ export function boxAtSource(samples: TrackSample[], s: number): NormBox | null {
 /**
  * Maps a point in a media clip's frame (0..1) to canvas px at clip-local time `local`, the way
  * the preview draws it (crop, contain-fit, transform with keyframes/animations, rotation, flip).
- * Returns the point and the frame-to-canvas scale (canvas px per frame-width unit).
+ * Returns the point and the frame-to-canvas scale (canvas px per frame-width unit; of a stretched
+ * clip, the mean of its two).
  */
 export function frameToCanvas(
   clip: MediaClip,
@@ -167,14 +168,15 @@ export function frameToCanvas(
   const mh = Math.max(1, frameH * c.h)
   const tf = interpolateTransform(animatedTransformCached(clip), local)
   const fit = Math.min(canvasW / mw, canvasH / mh) * tf.scale
+  const { sx, sy } = stretchOf(tf)
   // Offset from the crop window's centre, in source px, then to canvas px.
-  let dx = (u * frameW - (c.x + c.w / 2) * frameW) * fit
-  const dy = (v * frameH - (c.y + c.h / 2) * frameH) * fit
+  let dx = (u * frameW - (c.x + c.w / 2) * frameW) * fit * sx
+  const dy = (v * frameH - (c.y + c.h / 2) * frameH) * fit * sy
   if (clip.transform.flipH) dx = -dx
   const rot = ((tf.rotation ?? clip.transform.rotation ?? 0) * Math.PI) / 180
   const rx = dx * Math.cos(rot) - dy * Math.sin(rot)
   const ry = dx * Math.sin(rot) + dy * Math.cos(rot)
-  return { x: canvasW * tf.x + rx, y: canvasH * tf.y + ry, k: frameW * fit }
+  return { x: canvasW * tf.x + rx, y: canvasH * tf.y + ry, k: frameW * fit * Math.sqrt(sx * sy) }
 }
 
 /** The inverse of frameToCanvas for a box drawn on the canvas (used to start tracking). */
@@ -200,9 +202,9 @@ export function canvasBoxToFrame(
   const py = box.cy - o.y
   const fx = (d * px - b * py) / det
   const fy = (-c * px + a * py) / det
-  const scale = Math.hypot(a, c) || 1 // canvas px per frame px
-  const w = box.w / scale / frameW
-  const h = box.h / scale / frameH
+  // Canvas px per frame px, across and down.
+  const w = box.w / (Math.hypot(a, c) || 1) / frameW
+  const h = box.h / (Math.hypot(b, d) || 1) / frameH
   const cx = 0.5 + fx / frameW
   const cy = 0.5 + fy / frameH
   return { x: cx - w / 2, y: cy - h / 2, w, h }
@@ -262,6 +264,8 @@ function simplifyPath(kfs: TransformKeyframe[], tol: number): TransformKeyframe[
         Math.abs(A.x + (B.x - A.x) * k - P.x),
         Math.abs(A.y + (B.y - A.y) * k - P.y),
         Math.abs(A.scale + (B.scale - A.scale) * k - P.scale) * 0.5,
+        Math.abs((A.stretchX ?? 1) + ((B.stretchX ?? 1) - (A.stretchX ?? 1)) * k - (P.stretchX ?? 1)) * 0.5,
+        Math.abs((A.stretchY ?? 1) + ((B.stretchY ?? 1) - (A.stretchY ?? 1)) * k - (P.stretchY ?? 1)) * 0.5,
         Math.abs(A.opacity + (B.opacity - A.opacity) * k - P.opacity) * 0.1,
         // 0.1 degree of rotation counts like a quarter pixel at 1080p.
         Math.abs((A.rotation ?? 0) + ((B.rotation ?? 0) - (A.rotation ?? 0)) * k - (P.rotation ?? 0)) * 0.001
@@ -300,7 +304,11 @@ export function trackedTransform(project: Project, clip: MediaClip): ClipTransfo
   const keyframes: TransformKeyframe[] = []
   for (const time of [...times].sort((a, b) => a - b)) {
     const b = interpolateTransform(base, time)
-    const turn = b.rotation !== undefined ? { rotation: r6(b.rotation) } : {}
+    const turn = {
+      ...(b.rotation !== undefined ? { rotation: r6(b.rotation) } : {}),
+      ...(b.stretchX !== undefined ? { stretchX: r6(b.stretchX) } : {}),
+      ...(b.stretchY !== undefined ? { stretchY: r6(b.stretchY) } : {})
+    }
     const obj = trackedObjectAt(project, clip, clip.start + Math.min(time, Math.max(0, D - 1e-4)))
     if (!obj) {
       keyframes.push({ time, x: b.x, y: b.y, scale: b.scale, opacity: b.opacity, ...turn })

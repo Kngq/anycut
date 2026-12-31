@@ -1,5 +1,5 @@
 import { packWordTimes, type PackedWord } from '@shared/captions'
-import { applyTextCase, fontCatalogEntry, interpolateTransform, type Clip, type Project, type TextBox, type TextClip } from '@shared/types'
+import { applyTextCase, fontCatalogEntry, interpolateTransform, stretchOf, type Clip, type Project, type TextBox, type TextClip } from '@shared/types'
 import { textPoseAt } from '@shared/textAnimations'
 import { trackedObjectAt } from '@shared/tracking'
 
@@ -177,8 +177,11 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
   const lineWidths = lines.map((l) => l.reduce((sum, p, i) => sum + p.w + (i > 0 ? space : 0), 0))
   const blockW = Math.max(...lineWidths)
   const blockH = lineHeights.reduce((a, b) => a + b, 0)
-  let x0 = (width - blockW) * tf.x
-  let y0 = (height - blockH) * tf.y + (swap?.dy ?? 0) * height
+  // A stretched block takes its place at its stretched size. It's laid out unstretched around the
+  // same centre (x0, y0) and drawn through a scale below.
+  const { sx: wide, sy: tall } = stretchOf(tf)
+  let x0 = (width - blockW * wide) * tf.x + (blockW * (wide - 1)) / 2
+  let y0 = (height - blockH * tall) * tf.y + (blockH * (tall - 1)) / 2 + (swap?.dy ?? 0) * height
   if (tracked) {
     // The block centre keeps its offset from the object; with Distance on, that offset scales
     // with the object. (With Scale on, the block was laid out larger around the same anchor.)
@@ -188,7 +191,7 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
     x0 += tracked.cur.x + (c0x - tracked.ref.x) * k - c0x
     y0 += tracked.cur.y + (c0y - tracked.ref.y) * k - c0y
   }
-  textBlockBounds.set(clip.id, { x: x0, y: y0, w: blockW, h: blockH, t })
+  textBlockBounds.set(clip.id, { x: x0 - (blockW * (wide - 1)) / 2, y: y0 - (blockH * (tall - 1)) / 2, w: blockW * wide, h: blockH * tall, t })
   let y = y0
   for (let i = 0; i < lines.length; i++) {
     let x = x0 + (blockW - lineWidths[i]) / 2
@@ -204,8 +207,8 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
 
   // ---- Page entrance animation and the clip's text animation, about the block's centre. ----
   const [px, py] = animationScale(look.animation, local - page.start)
-  const sx = px * pose.scaleX
-  const sy = py * pose.scaleY
+  const sx = px * pose.scaleX * wide
+  const sy = py * pose.scaleY * tall
   const opacity = tf.opacity * pose.opacity
   if (Math.abs(sx) <= 0.001 || Math.abs(sy) <= 0.001 || opacity <= 0.001) {
     ext.letterSpacing = '0px'
@@ -273,7 +276,7 @@ export function drawTextClip(ctx: CanvasRenderingContext2D, clip: TextClip, t: n
       for (const sh of look.shadows ?? []) {
         // Canvas shadows ignore the transform, so scale offsets/blur by the page animation.
         ctx.shadowColor = sh.color
-        ctx.shadowBlur = sh.blur * p.size * sx
+        ctx.shadowBlur = sh.blur * p.size * (sx / wide) * Math.sqrt(wide * tall)
         ctx.shadowOffsetX = sh.offsetX * p.size * sx
         ctx.shadowOffsetY = sh.offsetY * p.size * sy
         if (strokeW > 0) {

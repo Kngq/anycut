@@ -20,6 +20,7 @@ import { animationsOfKind, poseAt, type AnimationDef, type AnimationKind } from 
 import { useTransformAtPlayhead, useVolumeAtPlayhead } from './KeyframeControls'
 import { setTransformValues, setVolumeValue } from '../state/keyframeStore'
 import type { TransformValues } from '@shared/keyframes'
+import { clampStretch } from '@shared/transformEdit'
 import StorageSection from './StorageSection'
 import TextAnimationPanel from './TextAnimationPanel'
 import TrackingPanel from './TrackingPanel'
@@ -34,6 +35,7 @@ import {
   effectCatalogEntry,
   isFullCrop,
   projectDuration,
+  stretchOf,
   type BlendMode,
   type ClipEffect,
   type ClipEffectType,
@@ -147,6 +149,7 @@ function TransformSections({
   const transform = useTransformAtPlayhead(clip)
   const set = (patch: Partial<TransformValues>) => setTransformValues(clip.id, patch)
   const pct = { format: (v: number) => String(Math.round(v * 100)), parse: (s: string) => Number(s) / 100, unit: '%' }
+  const { sx, sy } = stretchOf(transform)
   // Keyframed spins can pass a full turn; the slider shows the angle within one.
   const rotation = ((transform.rotation % 360) + 360) % 360
   const keyed = !!clip.transform.keyframes?.length
@@ -155,10 +158,17 @@ function TransformSections({
   return (
     <>
       {!placed && (
-        <Section title="Transform" action={<ResetButton title="Reset transform" onClick={() => set({ x: 0.5, y: 0.5, scale: 1, rotation: 0 })} />}>
+        <Section title="Transform" action={<ResetButton title="Reset transform" onClick={() => set({ x: 0.5, y: 0.5, scale: 1, stretchX: 1, stretchY: 1, rotation: 0 })} />}>
           <div className="field-row prop-row">
             <label>Scale</label>
             <Slider min={0.1} max={4} step={0.01} value={transform.scale} onChange={(v) => set({ scale: v })} valueBox={pct} />
+          </div>
+          <div className="field-row prop-row">
+            <label title="Width and height on their own. Or drag a side of the clip on the preview.">Stretch</label>
+            <div className="axis-pair">
+              <AxisField axis="X" unit="%" value={sx * 100} onChange={(v) => set({ stretchX: clampStretch(v / 100, transform.scale) })} />
+              <AxisField axis="Y" unit="%" value={sy * 100} onChange={(v) => set({ stretchY: clampStretch(v / 100, transform.scale) })} />
+            </div>
           </div>
           <div className="field-row prop-row">
             <label>Position</label>

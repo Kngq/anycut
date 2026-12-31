@@ -182,6 +182,9 @@ export interface TransformKeyframe {
   opacity: number
   /** Degrees clockwise. Absent = the transform's static `rotation`. */
   rotation?: number
+  /** Width and height multipliers on top of `scale`. Absent = the transform's static ones. */
+  stretchX?: number
+  stretchY?: number
   /** How the value travels from this keyframe to the next one. Absent = 'linear'. */
   easing?: KeyframeEasing
 }
@@ -193,11 +196,15 @@ export type KeyframeEasing = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'ho
  *  interpolateTransform() drives the value instead; a single keyframe holds its value throughout.
  *  Keyframe times may lie outside the clip (left there by a trim or split): the motion between
  *  them still plays, exactly as before the cut. `flipH` (horizontal mirror) is always static.
- *  `rotation` and `flipH` are optional so pre-existing `.fcproj` files round-trip without them. */
+ *  `stretchX` / `stretchY` widen or heighten the clip in its own frame (before it's rotated) and follow
+ *  keyframes the way `rotation` does; `scale` stays the size of the whole.
+ *  `rotation`, `flipH` and the stretch are optional so pre-existing `.fcproj` files round-trip without them. */
 export interface ClipTransform {
   x: number // 0-1, relative to canvas width, anchor center
   y: number // 0-1, relative to canvas height, anchor center
   scale: number // 1 = 100%
+  stretchX?: number // width multiplier, default 1
+  stretchY?: number // height multiplier, default 1
   opacity: number // 0-1
   rotation?: number // degrees clockwise, default 0
   flipH?: boolean // horizontal mirror, default false
@@ -207,6 +214,11 @@ export interface ClipTransform {
 export function defaultTransform(): ClipTransform {
   return { x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0, flipH: false }
 }
+
+type Stretch = Pick<ClipTransform, 'stretchX' | 'stretchY'>
+const hasStretch = (v: Stretch) => v.stretchX !== undefined || v.stretchY !== undefined
+/** Width and height multipliers of transform values, 1 when they have none. */
+export const stretchOf = (v: Stretch): { sx: number; sy: number } => ({ sx: v.stretchX ?? 1, sy: v.stretchY ?? 1 })
 
 /** How far along (0..1) a keyframe span's value is at time fraction `p`. ffmpegGraph.ts's
  *  piecewiseLinearExpr writes the same curves as ffmpeg expressions; keep the two in step. */
@@ -227,16 +239,24 @@ export function easeProgress(easing: KeyframeEasing | undefined, p: number): num
 
 /** A transform's value at a clip-local time: the static values without keyframes, else the
  *  (eased) keyframe track. `rotation` is only returned when a keyframe carries one; otherwise the
- *  transform's static rotation applies. */
+ *  transform's static rotation applies. The stretch is only returned when the clip has one (stretchOf). */
 export function interpolateTransform(
   transform: ClipTransform,
   localT: number
-): { x: number; y: number; scale: number; opacity: number; rotation?: number } {
+): { x: number; y: number; scale: number; opacity: number; rotation?: number; stretchX?: number; stretchY?: number } {
   const kfs = transform.keyframes
-  if (!kfs || kfs.length === 0) return { x: transform.x, y: transform.y, scale: transform.scale, opacity: transform.opacity }
+  const still = hasStretch(transform) ? { stretchX: transform.stretchX ?? 1, stretchY: transform.stretchY ?? 1 } : null
+  if (!kfs || kfs.length === 0) return { x: transform.x, y: transform.y, scale: transform.scale, opacity: transform.opacity, ...still }
   const turns = kfs.some((k) => k.rotation !== undefined)
   const rot = (k: TransformKeyframe) => k.rotation ?? transform.rotation ?? 0
-  const pick = (k: TransformKeyframe) => ({ x: k.x, y: k.y, scale: k.scale, opacity: k.opacity, ...(turns ? { rotation: rot(k) } : {}) })
+  const stretches = still !== null || kfs.some(hasStretch)
+  const wide = (k: TransformKeyframe) => k.stretchX ?? transform.stretchX ?? 1
+  const tall = (k: TransformKeyframe) => k.stretchY ?? transform.stretchY ?? 1
+  const pick = (k: TransformKeyframe) => ({
+    x: k.x, y: k.y, scale: k.scale, opacity: k.opacity,
+    ...(turns ? { rotation: rot(k) } : {}),
+    ...(stretches ? { stretchX: wide(k), stretchY: tall(k) } : {})
+  })
   const sorted = [...kfs].sort((a, b) => a.time - b.time)
   if (localT <= sorted[0].time) return pick(sorted[0])
   const last = sorted[sorted.length - 1]
@@ -253,7 +273,8 @@ export function interpolateTransform(
         y: a.y + (b.y - a.y) * p,
         scale: a.scale + (b.scale - a.scale) * p,
         opacity: a.opacity + (b.opacity - a.opacity) * p,
-        ...(turns ? { rotation: rot(a) + (rot(b) - rot(a)) * p } : {})
+        ...(turns ? { rotation: rot(a) + (rot(b) - rot(a)) * p } : {}),
+        ...(stretches ? { stretchX: wide(a) + (wide(b) - wide(a)) * p, stretchY: tall(a) + (tall(b) - tall(a)) * p } : {})
       }
     }
   }

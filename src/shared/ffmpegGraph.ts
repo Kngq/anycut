@@ -186,6 +186,9 @@ export function atempoFactors(speed: number): number[] {
   return factors
 }
 
+/** Longest side a stretched frame is rotated at, unless the clip itself is larger. */
+const MAX_STRETCHED_SIDE = 4096
+
 function hasActiveKeyframes(transform: ClipTransform): boolean {
   return (transform.keyframes?.length ?? 0) >= 2
 }
@@ -324,6 +327,46 @@ export function buildFfmpegPlan(
     const track = kfs.map((k) => ({ time: k.time, value: k.rotation ?? clip.transform.rotation ?? 0, easing: k.easing }))
     return track.every((k) => k.value === track[0].value) ? null : piecewiseLinearExpr(track, 't')
   }
+  /** The clip's stretch along one axis: a constant, or an expression over its local time `timeVar`. */
+  function stretchExpr(clip: MediaClip, key: 'stretchX' | 'stretchY', timeVar: string): number | string {
+    const still = clip.transform[key] ?? 1
+    const kfs = clip.transform.keyframes
+    if (!hasActiveKeyframes(clip.transform)) return still
+    const track = kfs!.map((k) => ({ time: k.time, value: k[key] ?? still, easing: k.easing }))
+    return track.every((k) => k.value === track[0].value) ? track[0].value : piecewiseLinearExpr(track, timeVar)
+  }
+  /** `expr` times a stretch, left as it is when there is none. */
+  const times = (expr: string, stretch: number | string) => (stretch === 1 ? expr : `(${expr})*(${stretch})`)
+  /** The frame applyRotateFlip rotates, when the clip is both turned and stretched: the stretch comes
+   *  before the turn, so it can't wait for the placing step, which does it otherwise. Null then.
+   *  `w` × `h` is the w0 × h0 frame at its widest and tallest; `size` is `w` over the width it stands for
+   *  (long stretches are worked out smaller than they'd be, not to rotate a huge picture). */
+  function stretchedFrame(clip: MediaClip, w0: number, h0: number): { w: number; h: number; size: number } | null {
+    if (normRotation(clip) === 0 && !rotationExpr(clip)) return null
+    const kfs = hasActiveKeyframes(clip.transform) ? clip.transform.keyframes! : [clip.transform]
+    const fx = Math.max(...kfs.map((k) => k.stretchX ?? clip.transform.stretchX ?? 1))
+    const fy = Math.max(...kfs.map((k) => k.stretchY ?? clip.transform.stretchY ?? 1))
+    if (fx === 1 && fy === 1 && stretchExpr(clip, 'stretchX', 't') === 1 && stretchExpr(clip, 'stretchY', 't') === 1) return null
+    const size = Math.min(1, Math.max(w0, h0, MAX_STRETCHED_SIDE) / Math.max(w0 * fx, h0 * fy))
+    return { w: even(w0 * fx * size), h: even(h0 * fy * size), size }
+  }
+  /** Stretches a w0 × h0 stream inside `frame`: filling it, or, when the stretch changes over time,
+   *  centred on a frame of that size. */
+  function applyStretch(label: string, clip: MediaClip, w0: number, h0: number, frame: { w: number; h: number; size: number }, finish: 'canvas' | 'native'): string {
+    const [sx, sy] = [stretchExpr(clip, 'stretchX', 't'), stretchExpr(clip, 'stretchY', 't')]
+    const alpha = finish === 'native' ? 'format=rgba,' : ''
+    const out = nextLabel('stretch')
+    if (typeof sx === 'number' && typeof sy === 'number') {
+      filters.push(`[${label}]${alpha}scale=${frame.w}:${frame.h},setsar=1[${out}]`)
+      return out
+    }
+    const [sized, back] = [nextLabel('stretch'), nextLabel('stretch')]
+    const side = (base: number, stretch: number | string) => `'max(2,2*trunc(${(base * frame.size).toFixed(3)}*(${stretch})/2))'`
+    filters.push(`[${label}]${alpha}scale=w=${side(w0, sx)}:h=${side(h0, sy)}:eval=frame[${sized}]`)
+    filters.push(`color=c=${finish === 'native' ? 'black@0' : 'black'}:s=${frame.w}x${frame.h}:r=${fps}:d=${(clip.duration + 1).toFixed(3)}${finish === 'native' ? ',format=rgba' : ''},setsar=1[${back}]`)
+    filters.push(`[${back}][${sized}]overlay=x='(W-w)/2':y='(H-h)/2':eval=frame:shortest=1:format=${finish === 'native' ? 'rgb' : 'auto,format=yuv420p'},setsar=1[${out}]`)
+    return out
+  }
   const diagonal = (w: number, h: number) => 2 * Math.ceil(Math.hypot(w, h) / 2)
 
   /**
@@ -345,7 +388,9 @@ export function buildFfmpegPlan(
     const hasKf = hasActiveKeyframes(transform)
     const kfs = transform.keyframes ?? []
     const rotation = normRotation(clip)
-    const isDefaultGeometry = !hasKf && transform.x === 0.5 && transform.y === 0.5 && transform.scale === 1 && rotation === 0
+    const stretchX = stretchExpr(clip, 'stretchX', 't')
+    const stretchY = stretchExpr(clip, 'stretchY', 't')
+    const isDefaultGeometry = !hasKf && transform.x === 0.5 && transform.y === 0.5 && transform.scale === 1 && rotation === 0 && stretchX === 1 && stretchY === 1
     const opacityConst = hasKf ? (kfs.every((k) => k.opacity === kfs[0].opacity) ? kfs[0].opacity : null) : transform.opacity
     const isDefaultOpacity = opacityConst === 1
     if (isDefaultGeometry && isDefaultOpacity) return label
@@ -357,14 +402,20 @@ export function buildFfmpegPlan(
       const xExpr = hasKf ? piecewiseLinearExpr(propTrack(kfs, 'x'), 't') : String(transform.x)
       const yExpr = hasKf ? piecewiseLinearExpr(propTrack(kfs, 'y'), 't') : String(transform.y)
       // The rotated frame is its bounding box (applyRotateFlip grows it), so size from that.
-      const box = rotationExpr(clip) ? { w: diagonal(width, height), h: diagonal(width, height) } : rotatedBox(width, height, rotation)
+      const stretched = stretchedFrame(clip, width, height)
+      const own = stretched ?? { w: width, h: height, size: 1 }
+      const turned = rotationExpr(clip) ? { w: diagonal(own.w, own.h), h: diagonal(own.w, own.h) } : rotatedBox(own.w, own.h, rotation)
+      const box = { w: turned.w / own.size, h: turned.h / own.size }
+      // Without a turn the stretch is part of the sizing here.
+      const wide = stretched ? 1 : stretchX
+      const tall = stretched ? 1 : stretchY
       const scaled = nextLabel('zoomscale')
       if (hasKf) {
         filters.push(
-          `[${out}]scale=w='max(2,2*trunc(${box.w.toFixed(3)}*(${scaleExpr})/2))':h='max(2,2*trunc(${box.h.toFixed(3)}*(${scaleExpr})/2))':eval=frame[${scaled}]`
+          `[${out}]scale=w='max(2,2*trunc(${box.w.toFixed(3)}*(${times(scaleExpr, wide)})/2))':h='max(2,2*trunc(${box.h.toFixed(3)}*(${times(scaleExpr, tall)})/2))':eval=frame[${scaled}]`
         )
       } else {
-        filters.push(`[${out}]scale=${even(box.w * transform.scale)}:${even(box.h * transform.scale)}[${scaled}]`)
+        filters.push(`[${out}]scale=${even(box.w * transform.scale * Number(wide))}:${even(box.h * transform.scale * Number(tall))}[${scaled}]`)
       }
       const bg = nextLabel('zoombg')
       // A little longer than the clip; overlay's shortest=1 ends the composite with the clip.
@@ -418,7 +469,7 @@ export function buildFfmpegPlan(
   function trimmedSegmentLabel(clip: MediaClip, asset: MediaAsset, finish: 'canvas' | 'native' = 'canvas'): string {
     const finishFilter = finish === 'native' ? `setsar=1,fps=${fps}` : scalePadFor()
     const base = buildBaseSegment(clip, asset, finishFilter, finish === 'canvas')
-    if (finish === 'canvas') return applyClipFade(applyEffectsChain(applyCanvasTransform(applyRotateFlip(base, clip, 'canvas'), clip), clip), clip, 'canvas')
+    if (finish === 'canvas') return applyClipFade(applyEffectsChain(applyCanvasTransform(applyRotateFlip(base, clip, 'canvas', { w: width, h: height }), clip), clip), clip, 'canvas')
     // An overlay's effects and mask work in the clip's own frame, before it's flipped, rotated and
     // placed, so they never touch the picture below (the preview's clipLayer.ts does the same).
     const frame = clipFrameSize(clip, asset)
@@ -430,7 +481,13 @@ export function buildFfmpegPlan(
       filters.push(`[${own}]${TO_BLEND_RGB}[${rgb}]`)
       own = rgb
     }
-    return applyClipFade(applyRotateFlip(own, clip, 'native'), clip, 'native')
+    return applyClipFade(applyRotateFlip(own, clip, 'native', overlaySize(clip, asset)), clip, 'native')
+  }
+
+  /** An overlay clip's frame in source pixels, after its crop, as compositeOverlayClip sizes it. */
+  function overlaySize(clip: MediaClip, asset: MediaAsset): { w: number; h: number } {
+    const crop = clip.crop && !isFullCrop(clip.crop) ? clip.crop : { w: 1, h: 1 }
+    return { w: Math.max(1, Math.round((asset.width || width) * crop.w)), h: Math.max(1, Math.round((asset.height || height) * crop.h)) }
   }
 
   /** The clip's own frame in source pixels, after its crop (even, as cropFilter makes it). */
@@ -463,9 +520,10 @@ export function buildFfmpegPlan(
    * clip's corners fill black (applyCanvasTransform then crops it back onto the canvas); an
    * overlay ('native') clip's corners are transparent so what's beneath shows through, and
    * compositeOverlayClip sizes it from the same bounding box. No-op at the default (rotation 0,
-   * flipH false), so untouched clips emit identical output to before.
+   * flipH false), so untouched clips emit identical output to before. `frame` is the size of what
+   * comes in; a stretched clip that is also turned gets its stretch here, before the turn.
    */
-  function applyRotateFlip(label: string, clip: MediaClip, finish: 'canvas' | 'native'): string {
+  function applyRotateFlip(label: string, clip: MediaClip, finish: 'canvas' | 'native', frame: { w: number; h: number }): string {
     const rotation = normRotation(clip)
     const turning = rotationExpr(clip)
     const flipH = clip.transform.flipH ?? false
@@ -476,18 +534,21 @@ export function buildFfmpegPlan(
       filters.push(`[${current}]hflip[${out}]`)
       current = out
     }
+    const stretched = stretchedFrame(clip, frame.w, frame.h)
+    if (stretched) current = applyStretch(current, clip, frame.w, frame.h, stretched, finish)
+    const { w: rw, h: rh } = stretched ?? { w: width, h: height }
     if (turning) {
       const out = nextLabel('rot')
       // black@0, not `none`: that leaves the corners unpainted, so reused frame buffers would show
       // the clip at its earlier angles.
-      const side = finish === 'canvas' ? String(diagonal(width, height)) : `'2*ceil(hypot(iw,ih)/2)'`
+      const side = finish === 'canvas' ? String(diagonal(rw, rh)) : `'2*ceil(hypot(iw,ih)/2)'`
       filters.push(`[${current}]${finish === 'canvas' ? '' : 'format=rgba,'}rotate='(${turning})*PI/180':ow=${side}:oh=${side}:fillcolor=${finish === 'canvas' ? 'black' : 'black@0'}[${out}]`)
       current = out
     } else if (rotation !== 0) {
       const out = nextLabel('rot')
       const radians = ((rotation * Math.PI) / 180).toFixed(6)
       if (finish === 'canvas') {
-        const box = rotatedBox(width, height, rotation)
+        const box = rotatedBox(rw, rh, rotation)
         filters.push(`[${current}]rotate=${radians}:ow=${even(box.w)}:oh=${even(box.h)}:fillcolor=black[${out}]`)
       } else {
         filters.push(`[${current}]format=rgba,rotate=${radians}:ow='rotw(${radians})':oh='roth(${radians})':fillcolor=none[${out}]`)
@@ -498,7 +559,9 @@ export function buildFfmpegPlan(
     // match"); normalize it (and fps) once, same guard as the effect chain uses.
     if (finish === 'canvas') {
       const norm = nextLabel('rfnorm')
-      filters.push(`[${current}]setsar=1,fps=${fps}[${norm}]`)
+      // After the overlay of a changing stretch, `fps` would drop the last frame; the rate is right anyway.
+      const steady = !stretched || (typeof stretchExpr(clip, 'stretchX', 't') === 'number' && typeof stretchExpr(clip, 'stretchY', 't') === 'number')
+      filters.push(`[${current}]setsar=1${steady ? `,fps=${fps}` : ''}[${norm}]`)
       current = norm
     }
     return current
@@ -846,14 +909,14 @@ export function buildFfmpegPlan(
     const transform = clip.transform
     const hasKf = hasActiveKeyframes(transform)
     const kfs = transform.keyframes
-    const cw = clip.crop && !isFullCrop(clip.crop) ? clip.crop.w : 1
-    const ch = clip.crop && !isFullCrop(clip.crop) ? clip.crop.h : 1
-    const nativeW = Math.max(1, Math.round((asset.width || width) * cw))
-    const nativeH = Math.max(1, Math.round((asset.height || height) * ch))
-    const fit = Math.min(width / nativeW, height / nativeH)
+    const { w: nativeW, h: nativeH } = overlaySize(clip, asset)
+    // A turned clip was stretched before its turn (stretchedFrame); any other is stretched here.
+    const stretched = stretchedFrame(clip, nativeW, nativeH)
+    const { w: ownW, h: ownH } = stretched ?? { w: nativeW, h: nativeH }
+    const fit = Math.min(width / nativeW, height / nativeH) / (stretched?.size ?? 1)
     // A rotated clip arrives as its bounding box (applyRotateFlip), so size that box.
-    const side = diagonal(nativeW, nativeH) * fit
-    const box = rotationExpr(clip) ? { w: side, h: side } : rotatedBox(nativeW * fit, nativeH * fit, normRotation(clip))
+    const side = diagonal(ownW, ownH) * fit
+    const box = rotationExpr(clip) ? { w: side, h: side } : rotatedBox(ownW * fit, ownH * fit, normRotation(clip))
     const baseW = Math.max(Math.round(box.w), 1)
     const baseH = Math.max(Math.round(box.h), 1)
     const localT = `(t-${clip.start})`
@@ -862,13 +925,15 @@ export function buildFfmpegPlan(
     const xExpr = hasKf ? piecewiseLinearExpr(propTrack(kfs!, 'x'), localT) : String(transform.x)
     const yExpr = hasKf ? piecewiseLinearExpr(propTrack(kfs!, 'y'), localT) : String(transform.y)
 
+    const wide = stretched ? 1 : stretchExpr(clip, 'stretchX', localT)
+    const tall = stretched ? 1 : stretchExpr(clip, 'stretchY', localT)
     let scaledLabel = nativeLabel
     const scaled = nextLabel('ovscale')
     if (hasKf) {
-      filters.push(`[${scaledLabel}]scale=w='max(1,${baseW}*(${scaleExpr}))':h='max(1,${baseH}*(${scaleExpr}))':eval=frame[${scaled}]`)
+      filters.push(`[${scaledLabel}]scale=w='max(1,${baseW}*(${times(scaleExpr, wide)}))':h='max(1,${baseH}*(${times(scaleExpr, tall)}))':eval=frame[${scaled}]`)
     } else {
-      const w = Math.max(Math.round(baseW * transform.scale), 1)
-      const h = Math.max(Math.round(baseH * transform.scale), 1)
+      const w = Math.max(Math.round(baseW * transform.scale * Number(wide)), 1)
+      const h = Math.max(Math.round(baseH * transform.scale * Number(tall)), 1)
       filters.push(`[${scaledLabel}]scale=${w}:${h}[${scaled}]`)
     }
     scaledLabel = scaled
@@ -1066,6 +1131,7 @@ export function buildFfmpegPlan(
     filters.push(`[${videoOutLabel}][${index}:v]overlay=0:0:format=auto:eof_action=pass[${out}]`)
     videoOutLabel = out
   }
+  // (Without the overlay, a fallback the app itself never uses, stretched text comes out unstretched.)
   for (const track of opts.textOverlay ? [] : textTracks) {
     const clips = sortedClips(track).filter((c): c is Clip & { kind: 'text' } => c.kind === 'text')
     for (const clip of clips) {

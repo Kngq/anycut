@@ -30,9 +30,9 @@ const MotionPathOverlay = forwardRef<MotionPathRef>(function MotionPathOverlay(_
     sync: (project, clip, box, k, localT) => {
       const show = clip && box && (clip.transform.keyframes?.length ?? 0) > 1 ? clip : null
       const at = show ? keyframeIndexAt(show.transform.keyframes, localT, keyframeTolerance(project.canvas.fps)) : -1
-      // Text is measured as drawn now; its size at scale 1 is what the path needs.
+      // Text is measured as drawn now; its size at scale 1, unstretched, is what the path needs.
       const scale = show ? Math.max(1e-3, transformAt(show.transform, localT).scale) : 1
-      const block = show && box ? { w: Math.round(box.w / scale), h: Math.round(box.h / scale) } : { w: 0, h: 0 }
+      const block = show && box ? { w: Math.round(box.w / scale / (box.sx ?? 1)), h: Math.round(box.h / scale / (box.sy ?? 1)) } : { w: 0, h: 0 }
       const text = show?.kind === 'text'
       const key = show ? [show.id, show.transform, show.duration, project.canvas, k, at, text && block.w, text && block.h] : []
       const old = keyRef.current

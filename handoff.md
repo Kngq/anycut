@@ -954,3 +954,9 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
 - Preview and export can place some boxes differently: they sample slightly different pixels, and the preview has
   no earlier picture after a jump, when it marks the busiest parts instead. The trail only shows while playing.
 - Test: `npx tsx scripts/testExportMoveTrack.ts` (goes through the app's own export code).
+
+## Stretching a clip (2026-12-31)
+- `transform.stretchX` / `stretchY` (absent = 1) widen or heighten a clip in its own frame, on top of `scale`. Anything that only knows `scale` (animations, tracking, corner drags) keeps the proportions. Keyframes carry them the way they carry `rotation`: one without its own uses the static value. Read them with `stretchOf()`.
+- Side handles on the preview (`dragStretch`; it settles when the clip is back in its own proportions) and Transform > Stretch X / Y in the Inspector. Works on video, pictures and text; split-screen sides can't be stretched.
+- **Order: crop, effects and mask (overlays), stretch, turn, place.** So export stretches a turned clip before `rotate` (`stretchedFrame` / `applyStretch` in `ffmpegGraph.ts`) and any other one while sizing it. The mask is worked out on the unstretched frame and stretched with it, handles included (`--sx` / `--sy` in `layers.css`).
+- `scripts/testExportStretch.ts` compares exported frames with the preview's maths.
