@@ -313,8 +313,9 @@ export type ClipEffectType =
   | 'pixelStretch' // one row or column of pixels pulled out into streaks, see shared/pixelStretch.ts
   | 'moveTrack' // boxes on whatever moves, see shared/moveTrack.ts
   | 'choppy' // sticks on frames at uneven moments, with a slow-shutter smear, see shared/choppy.ts
+  | 'godRays' // these are written once for preview and export, see shared/fx
   | 'glow2'
-  | 'radialBlur' // written once for preview and export, see shared/fx
+  | 'radialBlur'
 
 export interface ClipEffect {
   /** Stable id so the Inspector can key/patch/remove a specific instance. */
@@ -451,6 +452,21 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
       { key: 'random', label: 'Randomness', min: 0, max: 1, step: 0.01, default: 0.8 },
       { key: 'smear', label: 'Smear', min: 0, max: 1, step: 0.01, default: 0.3 },
       { key: 'seed', label: 'Rhythm', min: 0, max: 9999, step: 1, default: 7, shuffle: true }
+    ]
+  },
+  {
+    type: 'godRays',
+    label: 'God rays',
+    params: [
+      { key: 'brightness', label: 'Brightness', min: 0, max: 1, step: 0.01, default: 0.75 },
+      { key: 'range', label: 'Range', min: 0, max: 1, step: 0.01, default: 0.5 },
+      { key: 'length', label: 'Ray length', min: 0, max: 1, step: 0.01, default: 0.55 },
+      { key: 'x', label: 'Light left / right', min: 0, max: 1, step: 0.01, default: 0.9 },
+      { key: 'y', label: 'Light up / down', min: 0, max: 1, step: 0.01, default: 0.08 },
+      { key: 'dust', label: 'Dust', min: 0, max: 1, step: 0.01, default: 0.8 },
+      { key: 'dustSize', label: 'Dust size', min: 0, max: 1, step: 0.01, default: 1 },
+      { key: 'filter', label: 'Filter', min: 0, max: 1, step: 0.01, default: 0.4 },
+      { key: 'blur', label: 'Soft edges', min: 0, max: 1, step: 0.01, default: 0.4 }
     ]
   },
   {
