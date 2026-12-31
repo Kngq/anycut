@@ -33,7 +33,9 @@
 .title-bar-name {
   max-width: 40vw;
   overflow: hidden;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 14px;
+  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
