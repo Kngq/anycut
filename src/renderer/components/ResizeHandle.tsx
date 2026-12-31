@@ -6,12 +6,14 @@ interface ResizeHandleProps {
   /** Set when the panel is anchored to the opposite edge from where the handle sits (e.g. the
    *  Inspector's handle is on its left edge, so dragging left should grow it, not shrink it). */
   invert?: boolean
+  /** The grid area it fills. */
+  area?: string
 }
 
 /** A thin draggable bar between two panels. `vertical` resizes a width (drag left/right),
  *  `horizontal` resizes a height (drag up/down) — same raw mousedown/mousemove/mouseup pattern
  *  Timeline.tsx already uses for clip dragging, no resizable-panel library needed. */
-export default function ResizeHandle({ orientation, value, onChange, invert }: ResizeHandleProps) {
+export default function ResizeHandle({ orientation, value, onChange, invert, area }: ResizeHandleProps) {
   function onMouseDown(e: React.MouseEvent) {
     e.preventDefault()
     const startPos = orientation === 'vertical' ? e.clientX : e.clientY
@@ -33,5 +35,5 @@ export default function ResizeHandle({ orientation, value, onChange, invert }: R
     window.addEventListener('mouseup', onUp)
   }
 
-  return <div className={`resize-handle resize-handle-${orientation}`} onMouseDown={onMouseDown} />
+  return <div className={`resize-handle resize-handle-${orientation}`} style={{ gridArea: area }} onMouseDown={onMouseDown} />
 }

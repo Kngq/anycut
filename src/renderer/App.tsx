@@ -18,10 +18,19 @@ import { selectionOf, useProjectStore } from './state/projectStore'
 import { projectDuration } from '@shared/types'
 
 const store = () => useProjectStore.getState()
-import { useLayoutStore } from './state/layoutStore'
+import { useLayoutStore, type WindowLayout } from './state/layoutStore'
 import { pushMediaError, useToastStore } from './state/toastStore'
 import { useRecentsStore } from './state/recentsStore'
 import { setImportErrorHandler } from './media'
+
+/** The window's grid per layout: header, media panel, preview, inspector, timeline, and the bars
+ *  between them. The panels keep their place in the tree, so switching doesn't restart the preview. */
+const GRID_AREAS: Record<WindowLayout, string> = {
+  default: `"head head head head head" "bin h1 view h2 insp" "h3 h3 h3 h3 h3" "time time time time time"`,
+  media: `"head head head head head" "bin h1 view h2 insp" "bin h1 h3 h3 h3" "bin h1 time time time"`,
+  attributes: `"head head head head head" "bin h1 view h2 insp" "h3 h3 h3 h2 insp" "time time time h2 insp"`,
+  vertical: `"head head head head head" "bin h1 insp h2 view" "h3 h3 h3 h2 view" "time time time h2 view"`
+}
 
 export default function App() {
   const [view, setView] = useState<'home' | 'editor'>('home')
@@ -31,6 +40,10 @@ export default function App() {
   const setMediaBinWidth = useLayoutStore((s) => s.setMediaBinWidth)
   const setInspectorWidth = useLayoutStore((s) => s.setInspectorWidth)
   const setTimelineHeight = useLayoutStore((s) => s.setTimelineHeight)
+  const windowLayout = useLayoutStore((s) => s.windowLayout)
+  const previewWidth = useLayoutStore((s) => s.previewWidth)
+  const setPreviewWidth = useLayoutStore((s) => s.setPreviewWidth)
+  const upright = windowLayout === 'vertical'
   const isPlaying = useProjectStore((s) => s.isPlaying)
   const setIsPlaying = useProjectStore((s) => s.setIsPlaying)
   const splitClipAtPlayhead = useProjectStore((s) => s.splitClipAtPlayhead)
@@ -188,19 +201,32 @@ export default function App() {
   }
 
   return (
-    <div className="app" style={{ gridTemplateRows: `auto 1fr auto ${timelineHeight}px` }}>
-      <Toolbar onGoHome={() => setView('home')} />
-      <div className="main" style={{ gridTemplateColumns: `${mediaBinWidth}px auto 1fr auto ${inspectorWidth}px` }}>
+    <div
+      className="app"
+      style={{
+        gridTemplateAreas: GRID_AREAS[windowLayout],
+        gridTemplateRows: `auto minmax(0, 1fr) auto ${timelineHeight}px`,
+        gridTemplateColumns: `${mediaBinWidth}px auto minmax(0, 1fr) auto ${upright ? previewWidth : inspectorWidth}px`
+      }}
+    >
+      <div style={{ gridArea: 'head' }}>
+        <Toolbar onGoHome={() => setView('home')} />
+      </div>
+      <div className="pane" style={{ gridArea: 'bin' }}>
         <MediaBin />
-        <ResizeHandle orientation="vertical" value={mediaBinWidth} onChange={setMediaBinWidth} />
-        <div className="preview-area">
-          <Preview />
-        </div>
-        <ResizeHandle orientation="vertical" value={inspectorWidth} onChange={setInspectorWidth} invert />
+      </div>
+      <ResizeHandle area="h1" orientation="vertical" value={mediaBinWidth} onChange={setMediaBinWidth} />
+      <div className="preview-area" style={{ gridArea: 'view' }}>
+        <Preview />
+      </div>
+      <ResizeHandle area="h2" orientation="vertical" value={upright ? previewWidth : inspectorWidth} onChange={upright ? setPreviewWidth : setInspectorWidth} invert />
+      <div className="pane" style={{ gridArea: 'insp' }}>
         <Inspector />
       </div>
-      <ResizeHandle orientation="horizontal" value={timelineHeight} onChange={setTimelineHeight} invert />
-      <Timeline />
+      <ResizeHandle area="h3" orientation="horizontal" value={timelineHeight} onChange={setTimelineHeight} invert />
+      <div className="pane" style={{ gridArea: 'time' }}>
+        <Timeline />
+      </div>
       <CropDialog />
       <ExportDialog />
       <KeyframeMenu />

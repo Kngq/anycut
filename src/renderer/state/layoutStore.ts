@@ -5,10 +5,23 @@ const STORAGE_KEY = 'anycut.layout'
 /** CapCut-style timeline row density: short (name-only bar), default (current look), tall. */
 export type TrackHeightMode = 'short' | 'default' | 'tall'
 
+/** Where the panels sit (menu: anycut > Layout). `media` / `attributes` give that side panel the
+ *  window's full height, `vertical` gives it to the preview, on the right (for upright video). */
+export const WINDOW_LAYOUTS = [
+  { id: 'default', label: 'Default' },
+  { id: 'media', label: 'Media' },
+  { id: 'attributes', label: 'Attributes' },
+  { id: 'vertical', label: 'Vertical' }
+] as const
+export type WindowLayout = (typeof WINDOW_LAYOUTS)[number]['id']
+
 interface LayoutPrefs {
+  windowLayout: WindowLayout
   mediaBinWidth: number
   inspectorWidth: number
   timelineHeight: number
+  /** The preview's width in the `vertical` layout; elsewhere it takes what's left. */
+  previewWidth: number
   trackHeight: TrackHeightMode
   /** When true (default), import generates H.264 preview proxies for codecs Chromium can't
    *  decode (ProRes, DNxHD, …). Turning it off previews the original directly — faster import,
@@ -20,12 +33,12 @@ interface LayoutPrefs {
   linkage: boolean
 }
 
-const DEFAULTS: LayoutPrefs = { mediaBinWidth: 220, inspectorWidth: 280, timelineHeight: 260, trackHeight: 'default', useProxies: true, snapping: true, linkage: true }
+const DEFAULTS: LayoutPrefs = { windowLayout: 'default', previewWidth: 420, mediaBinWidth: 220, inspectorWidth: 280, timelineHeight: 260, trackHeight: 'default', useProxies: true, snapping: true, linkage: true }
 
 // Panels can be dragged well below their default size, but never past the point where they'd
 // become unusable (or, for the timeline, disappear entirely — the bug this was built to fix).
-const MIN = { mediaBinWidth: 120, inspectorWidth: 200, timelineHeight: 120 }
-const MAX = { mediaBinWidth: 480, inspectorWidth: 560, timelineHeight: 720 }
+const MIN = { mediaBinWidth: 120, inspectorWidth: 200, timelineHeight: 120, previewWidth: 240 }
+const MAX = { mediaBinWidth: 480, inspectorWidth: 560, timelineHeight: 720, previewWidth: 900 }
 
 /** Pixel heights per track-height mode, consumed by the Timeline (row height + clip decorations). */
 export const TRACK_HEIGHTS: Record<TrackHeightMode, number> = { short: 30, default: 92, tall: 132 }
@@ -49,7 +62,7 @@ function persist(prefs: LayoutPrefs) {
   }
 }
 
-function clampNum(value: number, key: 'mediaBinWidth' | 'inspectorWidth' | 'timelineHeight'): number {
+function clampNum(value: number, key: keyof typeof MIN): number {
   return Math.min(Math.max(value, MIN[key]), MAX[key])
 }
 
@@ -57,6 +70,10 @@ interface LayoutState extends LayoutPrefs {
   setMediaBinWidth: (w: number) => void
   setInspectorWidth: (w: number) => void
   setTimelineHeight: (h: number) => void
+  setPreviewWidth: (w: number) => void
+  setWindowLayout: (layout: WindowLayout) => void
+  /** Puts the panels back to their default sizes, keeping the chosen layout. */
+  resetLayout: () => void
   setTrackHeight: (mode: TrackHeightMode) => void
   setUseProxies: (v: boolean) => void
   setSnapping: (v: boolean) => void
@@ -80,6 +97,25 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
   setTimelineHeight: (h) =>
     set(() => {
       const next = { ...pick(get()), timelineHeight: clampNum(h, 'timelineHeight') }
+      persist(next)
+      return next
+    }),
+  setPreviewWidth: (w) =>
+    set(() => {
+      const next = { ...pick(get()), previewWidth: clampNum(w, 'previewWidth') }
+      persist(next)
+      return next
+    }),
+  setWindowLayout: (layout) =>
+    set(() => {
+      const next = { ...pick(get()), windowLayout: layout }
+      persist(next)
+      return next
+    }),
+  resetLayout: () =>
+    set(() => {
+      const { mediaBinWidth, inspectorWidth, timelineHeight, previewWidth } = DEFAULTS
+      const next = { ...pick(get()), mediaBinWidth, inspectorWidth, timelineHeight, previewWidth }
       persist(next)
       return next
     }),
@@ -111,6 +147,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => ({
 
 function pick(s: LayoutState): LayoutPrefs {
   return {
+    windowLayout: s.windowLayout,
+    previewWidth: s.previewWidth,
     mediaBinWidth: s.mediaBinWidth,
     inspectorWidth: s.inspectorWidth,
     timelineHeight: s.timelineHeight,
