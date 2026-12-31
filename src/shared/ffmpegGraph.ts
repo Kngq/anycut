@@ -810,7 +810,7 @@ export function buildFfmpegPlan(
         if (colour) filters.push(`[${label}]${colour}[${graded}]`)
         return adjustSubgraph(graded, clip, asset, opaque)
       }
-      let current = clip.chromaKey ? keyGraph(layerCtx, start, clip.chromaKey, hasAlpha(clip, asset), grade(true)) : grade(false)(start)
+      let current = clip.chromaKey ? keyGraph(layerCtx, start, clip.chromaKey, clipFrameSize(clip, asset), hasAlpha(clip, asset), grade(true)) : grade(false)(start)
       if (maskHere) current = maskGraph(layerCtx, current, maskHere, clipFrameSize(clip, asset), hasAlpha(clip, asset) || !!clip.chromaKey)
       filters.push(`[${current}]${[...(onMain ? ['format=yuva420p', FLATTEN_ON_BLACK] : []), finishFilter, ...tail].join(',')}[${out}]`)
     }

@@ -5,6 +5,7 @@ import type { CanvasBox } from '@shared/transformEdit'
 import type { ChromaKey, Clip, MediaClip } from '@shared/types'
 import { findMediaClip } from '../editProject'
 import { autoKey, forgetKeySource, LOUPE, pixelsAround, showClip, strengthFor } from '../keySource'
+import Section from './Section'
 import LookSlider, { percentBox } from './LookSlider'
 import { useProjectStore } from '../state/projectStore'
 import { useKeyPicker } from '../state/layerUiStore'
@@ -81,8 +82,11 @@ export default function ChromaKeySection({ clip }: { clip: MediaClip }) {
             </div>
           </div>
           <LookSlider label="Strength" title="How far from the color still counts as background" min={0} max={1} step={0.01} value={key.strength} onChange={(v, rec) => set({ strength: v }, rec)} valueBox={percentBox} />
-          <LookSlider label="Softness" title="How gradual the edge of the cut-out is" min={0} max={1} step={0.01} value={key.softness} onChange={(v, rec) => set({ softness: v }, rec)} valueBox={percentBox} />
-          <LookSlider label="Spill" title="Takes the background color's reflection off the subject" min={0} max={1} step={0.01} value={key.spill} onChange={(v, rec) => set({ spill: v }, rec)} valueBox={percentBox} />
+          <Section title="Fine-tune" startClosed>
+            <LookSlider label="Trim edge" title="Cuts a leftover outline off the edge of the subject" min={0} max={1} step={0.01} value={key.trim ?? 0} onChange={(v, rec) => set({ trim: v || undefined }, rec)} valueBox={percentBox} />
+            <LookSlider label="Softness" title="How gradual the edge of the cut-out is" min={0} max={1} step={0.01} value={key.softness} onChange={(v, rec) => set({ softness: v }, rec)} valueBox={percentBox} />
+            <LookSlider label="Spill" title="Takes the background color's reflection off the subject" min={0} max={1} step={0.01} value={key.spill} onChange={(v, rec) => set({ spill: v }, rec)} valueBox={percentBox} />
+          </Section>
         </>
       )}
     </>

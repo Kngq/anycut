@@ -73,6 +73,11 @@ export function keyParams(key: ChromaKey): KeyParams | null {
   }
 }
 
+/** Trim edge in pixels of a w × h picture: each one takes the outermost ring of pixels off the subject. */
+export function trimPixels(key: ChromaKey, w: number, h: number): number {
+  return Math.round((clamp01(key.trim ?? 0) * Math.min(w, h)) / 150)
+}
+
 /** Below this much colour (0..0.5) a pick is close to grey: the key would take whites, greys and blacks with it. */
 const GREYISH = 0.08
 export function isGreyish(hex: string): boolean {

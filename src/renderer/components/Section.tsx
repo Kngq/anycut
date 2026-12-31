@@ -16,7 +16,8 @@ export default function Section({
   children,
   action,
   beside,
-  reveal
+  reveal,
+  startClosed
 }: {
   title: string
   children: React.ReactNode
@@ -26,8 +27,10 @@ export default function Section({
   beside?: React.ReactNode
   /** Opens a closed section whenever this changes to something truthy. */
   reveal?: unknown
+  /** Closed until it's opened for the first time. */
+  startClosed?: boolean
 }) {
-  const [open, setOpen] = useState(() => readOpenSections()[title] ?? true)
+  const [open, setOpen] = useState(() => readOpenSections()[title] ?? !startClosed)
   useEffect(() => {
     if (reveal) setOpen(true)
   }, [reveal])

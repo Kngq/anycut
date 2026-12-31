@@ -618,6 +618,8 @@ export interface ChromaKey {
   softness: number
   /** 0..1: how much key-coloured spill is taken off the subject. */
   spill: number
+  /** 0..1: how far the cut-out's edge is moved inwards, over a leftover outline (none when unset). */
+  trim?: number
 }
 
 export type MaskShape = 'line' | 'mirror' | 'circle' | 'rectangle' | 'heart' | 'star'

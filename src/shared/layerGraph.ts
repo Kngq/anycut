@@ -6,7 +6,7 @@
  */
 import { buildLutFrom, LUT_SIZE, lutToCube } from './filters'
 import { hashKey } from './adjust'
-import { despill, keyParams } from './chromaKey'
+import { despill, keyParams, trimPixels } from './chromaKey'
 import { maskImageSize, maskKey, maskPgm } from './mask'
 import type { BlendModeDef } from './blendModes'
 import type { ChromaKey, ClipMask } from './types'
@@ -45,10 +45,10 @@ export function blurWithAlpha(filter: string): string {
 }
 
 /**
- * Green screen on a clip's own frame, then `grade` (filter / Adjust) on the keyed colour. The
+ * Green screen on a clip's own frame (`frame`: its size), then `grade` (filter / Adjust) on the keyed colour. The
  * key's alpha is multiplied into any alpha the source already has (`chromakey` overwrites it).
  */
-export function keyGraph(g: GraphCtx, label: string, key: ChromaKey, srcAlpha: boolean, grade: (label: string) => string): string {
+export function keyGraph(g: GraphCtx, label: string, key: ChromaKey, frame: { w: number; h: number }, srcAlpha: boolean, grade: (label: string) => string): string {
   const p = keyParams(key)
   if (!p) return srcAlpha ? keepAlpha(g, label, grade) : grade(label)
   const [colourIn, keyIn, colour, alphaKey, out] = [g.nextLabel('ckc'), g.nextLabel('ckk'), g.nextLabel('ckd'), g.nextLabel('cka'), g.nextLabel('cko')]
@@ -58,7 +58,8 @@ export function keyGraph(g: GraphCtx, label: string, key: ChromaKey, srcAlpha: b
   // right edge of the row above. Two repeated border pixels keep that out of the picture.
   const toAlpha =
     `pad=iw+4:ih+4:2:2,fillborders=2:2:2:2:mode=smear,format=yuva420p,` +
-    `chromakey=color=0x${hex}:similarity=${p.similarity}:blend=${p.blend}:yuv=1,alphaextract,crop=iw-4:ih-4:2:2`
+    `chromakey=color=0x${hex}:similarity=${p.similarity}:blend=${p.blend}:yuv=1,alphaextract,crop=iw-4:ih-4:2:2` +
+    ',erosion'.repeat(trimPixels(key, frame.w, frame.h))
   if (srcAlpha) {
     const own = g.nextLabel('cks')
     const ownAlpha = g.nextLabel('ckt')

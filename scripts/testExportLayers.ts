@@ -113,6 +113,21 @@ for (const [name, main, over, under] of [
   check(`green screen: nothing wraps round the frame's edge`, far(at(0, 120), BASE) < 4 && far(at(300, 120), [220, 40, 40]) < 6)
 }
 
+{
+  // Trim edge: 240 px high, so 1 is 2 px. Straight edges move in by that much, and the frame's own edge doesn't.
+  const box = source('box', (x, y) => (x >= 100 && x < 220 && y >= 60 ? [220, 40, 40] : [0, 177, 64]))
+  const left = (trim?: number) => {
+    const { at } = render(plainBase, [box, { chromaKey: { ...key, softness: 0, trim } }])
+    let x = 90
+    while (x < 160 && far(at(x, 150), BASE) < 60) x++
+    let y = 50
+    while (y < 100 && far(at(160, y), BASE) < 60) y++
+    return { x, y, bottom: far(at(160, 239), [220, 40, 40]) < 12 }
+  }
+  const [none, full] = [left(), left(1)]
+  check(`green screen, trim edge: ${full.x - none.x} px off the side, ${full.y - none.y} px off the top, frame edge kept`, full.x - none.x === 2 && full.y - none.y === 2 && full.bottom)
+}
+
 // ── Masks: the clip is white, so every pixel shows the mask through the clip's placement ──
 const white = source('white', () => [255, 255, 255], 240, 160)
 const black = source('black', () => [0, 0, 0])
