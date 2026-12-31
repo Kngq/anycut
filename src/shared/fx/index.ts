@@ -1,8 +1,10 @@
 /** Effects written once for preview and export (see kit.ts), by type. */
 import type { ClipEffectType } from '../types'
 import type { Recipe } from './kit'
+import { glow2 } from './glow2'
 import { radialBlur } from './radialBlur'
 
 export const RECIPES: Partial<Record<ClipEffectType, Recipe>> = {
+  glow2,
   radialBlur
 }

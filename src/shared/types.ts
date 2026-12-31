@@ -313,6 +313,7 @@ export type ClipEffectType =
   | 'pixelStretch' // one row or column of pixels pulled out into streaks, see shared/pixelStretch.ts
   | 'moveTrack' // boxes on whatever moves, see shared/moveTrack.ts
   | 'choppy' // sticks on frames at uneven moments, with a slow-shutter smear, see shared/choppy.ts
+  | 'glow2'
   | 'radialBlur' // written once for preview and export, see shared/fx
 
 export interface ClipEffect {
@@ -450,6 +451,14 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
       { key: 'random', label: 'Randomness', min: 0, max: 1, step: 0.01, default: 0.8 },
       { key: 'smear', label: 'Smear', min: 0, max: 1, step: 0.01, default: 0.3 },
       { key: 'seed', label: 'Rhythm', min: 0, max: 9999, step: 1, default: 7, shuffle: true }
+    ]
+  },
+  {
+    type: 'glow2',
+    label: 'Glow 2',
+    params: [
+      { key: 'brightness', label: 'Brightness', min: 0, max: 1, step: 0.01, default: 0.5 },
+      { key: 'size', label: 'Size', min: 0, max: 1, step: 0.01, default: 0.5 }
     ]
   },
   {
