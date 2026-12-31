@@ -80,12 +80,11 @@
   --border: #40404a;
   --text: #e6e6ea;
   --text-dim: #9999a3;
-  /* CapCut's brand accent (Brand_Primary_Default / _Hover / Transparency_Brand_012, read from
-     CapCut 9.5's theme tokens): reserved for points of focus (Export, active tab, panel titles)
+  /* anycut's teal (Khanh's pick): reserved for points of focus (Export, active tab, panel titles)
      so it pops against the neutral greys. */
-  --accent: #00c1cd;
-  --accent-hover: #33cdd7;
-  --accent-soft: rgba(0, 193, 205, 0.12);
+  --accent: #00b5b5;
+  --accent-hover: #1fc4c4;
+  --accent-soft: rgba(0, 181, 181, 0.14);
   --on-accent: #ffffff;
   /* Filled form controls (dropdowns, inputs): CapCut's Fill_Button_Level2 / Level3, no outline. */
   --control-bg: #3b3b3b;
@@ -1475,7 +1474,7 @@ canvas.preview-canvas {
   border-radius: 14px;
   border: none;
   cursor: pointer;
-  background: linear-gradient(135deg, #49d9e6 0%, var(--accent) 100%);
+  background: linear-gradient(135deg, var(--accent-hover) 0%, var(--accent) 100%);
   color: #0c0c10;
   font-size: 20px;
   font-weight: 700;
@@ -1690,7 +1689,7 @@ canvas.preview-canvas {
   background: transparent;
 }
 
-/* Active tab: text turns the bright-blue accent — no background, no underline. */
+/* Active tab: text turns the teal accent — no background, no underline. */
 .inspector-tab.active {
   color: var(--accent);
   font-weight: 600;
@@ -1948,7 +1947,7 @@ input[type='range']:disabled::-webkit-slider-thumb {
 }
 
 /* ───────────────────────── Speed inspector panel ─────────────────────────
-   Dark, flat, left-aligned layout matching the CapCut-style spec. Blue accent for active
+   Dark, flat, left-aligned layout matching the CapCut-style spec. Teal accent for active
    states; violet for the small premium badge/gem. */
 .speed-panel {
   display: flex;
@@ -3096,7 +3095,7 @@ input[type='range'].tl-zoom {
   width: 52%;
   height: 52%;
   border-radius: 3px;
-  background: linear-gradient(135deg, #5aa9ff, #00c1cd 60%, #7ef2c8);
+  background: linear-gradient(135deg, var(--accent-hover), var(--accent));
   will-change: transform, opacity;
 }
 .anim-tile-box.large {

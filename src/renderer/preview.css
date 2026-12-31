@@ -224,14 +224,14 @@
 .pv-track {
   position: absolute;
   box-sizing: border-box;
-  border: 2px solid var(--accent, #00c1cd);
-  background: rgba(0, 193, 205, 0.08);
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
   cursor: move;
   z-index: 3;
 }
 .pv-track .pv-handle {
-  background: var(--accent, #00c1cd);
+  background: var(--accent);
 }
 .pv-track-hint {
   position: absolute;
