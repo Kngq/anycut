@@ -793,11 +793,6 @@ export default function Inspector() {
               />
             </Section>
           )}
-          {track.type === 'video' && asset && (
-            <Section title="Remove background">
-              <BackgroundRemovalButton clip={clip} assetPath={asset.path} />
-            </Section>
-          )}
         </>
       )}
 
@@ -826,9 +821,16 @@ export default function Inspector() {
       {clip.kind === 'media' && showAnimationTab && <AnimationPanel clip={clip} />}
       {clip.kind === 'media' && showAdjustTab && <AdjustPanel key={clip.id} clip={clip} />}
       {clip.kind === 'media' && showMaskTab && (
-        <Section title="Shape" action={clip.mask && <ResetButton title="Reset mask" onClick={() => setClipLook(clip.id, { mask: freshMask(clip.mask!.shape, clip, asset) })} />}>
-          <MaskSection clip={clip} asset={asset} />
-        </Section>
+        <>
+          {asset && (
+            <Section title="Remove background">
+              <BackgroundRemovalButton clip={clip} assetPath={asset.path} />
+            </Section>
+          )}
+          <Section title="Shape" action={clip.mask && <ResetButton title="Reset mask" onClick={() => setClipLook(clip.id, { mask: freshMask(clip.mask!.shape, clip, asset) })} />}>
+            <MaskSection clip={clip} asset={asset} />
+          </Section>
+        </>
       )}
 
       {showTransition && showVideoTab && (

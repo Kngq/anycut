@@ -10,7 +10,7 @@ import { useBakeStatus } from '../overrideBake'
 import { addHint, applySubject, cancelSubject, dot as makeDot, extendSubject, hoverAt, openFrame, removeHint, setPart, startPicking, undoClick, useSubject, type Hover, type PickFrame } from '../state/subjectStore'
 import '../subject.css'
 
-/** Inspector → Remove background: the one button that starts it, then its progress. */
+/** Inspector → Mask → Remove background: the one button that starts it, then its progress. */
 export function SubjectButton({ clip, status }: { clip: MediaClip; status: SubjectStatus | null }) {
   const { clipId, phase, progress } = useSubject()
   const baking = useBakeStatus((s) => s.clipId !== null)

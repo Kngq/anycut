@@ -30,7 +30,7 @@ export function freshMask(shape: MaskShape, clip: MediaClip, asset?: MediaAsset)
   return defaultMask(shape, (asset?.width || 1920) * crop.w, (asset?.height || 1080) * crop.h)
 }
 
-/** Inspector → Mask: shows only part of the clip through a shape. */
+/** Inspector → Mask → Shape: shows only part of the clip through a shape. */
 export default function MaskSection({ clip, asset }: { clip: MediaClip; asset?: MediaAsset }) {
   const setClipLook = useProjectStore((s) => s.setClipLook)
   const { handles, setHandles } = useMaskUi()

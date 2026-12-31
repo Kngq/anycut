@@ -834,7 +834,7 @@ Measured in the app (1080p, GOP 250): reversed 43% → 0% black frames, curve 7%
 
 **Green screen, masks, blend modes**
 - A clip with any of these, or an overlay with effects, is drawn on its own layer first (`renderer/clipLayer.ts`; export: `shared/layerGraph.ts`). An overlay's effects no longer touch the video under it.
-- Masks have their own Inspector tab, Mask, beside Video, Speed, Animation and Adjust.
+- Masks have their own Inspector tab, Mask, beside Video, Speed, Animation and Adjust. Remove background (with Click a subject) is there too, above the shapes.
 - `setClipLook` sets all three. Blend modes are for overlays only.
 - Known gaps: the Vignette effect's falloff differs a little between preview and export; a transparent picture alone on the main track exports the colours hidden in its transparent parts.
 
@@ -856,7 +856,7 @@ Measured in the app (1080p, GOP 250): reversed 43% → 0% black frames, curve 7%
 - The bundled ffmpeg differs per platform (Mac 9.1 without vidstab, Linux 9.1 with it, Windows 6.1.1; Linux was 7.0.2 up to v0.1.4), so a pass on one isn't a pass on all. `release.yml` is meant to run the tests on each OS after `fetchFfmpeg.mjs`, before packaging.
 
 ## Click a subject (2026-12-26)
-A simple take on DaVinci Resolve's Magic Mask, in the Inspector under Remove background. macOS 15+ only
+A simple take on DaVinci Resolve's Magic Mask, in the Inspector under Mask > Remove background. macOS 15+ only
 (Core ML); elsewhere the panel says why. One button, then on the preview: hover (red = what a click would
 pick), click dots or drag a rough outline, Whole / Just this part, Keep only this / Remove this.
 - **Model:** EdgeTAM (Meta, Apache-2.0), Core ML conversion, 54 MB, downloaded once with pinned SHA-256
