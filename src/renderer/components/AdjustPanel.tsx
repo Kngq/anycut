@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import ChromaKeySection from './ChromaKeySection'
 import Slider from './Slider'
 import { useProjectStore } from '../state/projectStore'
 import { checkLut, lutName, useLutStore } from '../state/lutStore'
@@ -27,13 +28,21 @@ const HSL_TRACKS: Record<HslColor, { h: string; s: string; l: string }> = Object
   })
 ) as Record<HslColor, { h: string; s: string; l: string }>
 
+const SUB_TABS = [
+  ['basic', 'Basic'],
+  ['hsl', 'HSL'],
+  ['curves', 'Curves'],
+  ['key', 'Green screen']
+] as const
+
 /**
  * Inspector → Adjust (CapCut's Adjust tab for a video/image clip): Basic (LUT, skin tone
  * protection, colour / lightness / effects sliders), HSL and Curves. The maths is CapCut's own
- * (shared/adjust.ts); preview and export grade identically (shared/grade.ts).
+ * (shared/adjust.ts); preview and export grade identically (shared/grade.ts). Green screen has its
+ * own sub-tab here too (shared/chromaKey.ts).
  */
 export default function AdjustPanel({ clip }: { clip: MediaClip }) {
-  const [sub, setSub] = useState<'basic' | 'hsl' | 'curves'>('basic')
+  const [sub, setSub] = useState<(typeof SUB_TABS)[number][0]>('basic')
   const setClipAdjust = useProjectStore((s) => s.setClipAdjust)
   const adj: ClipAdjust = clip.adjust ?? {}
   /** Applies a change; drags call it with record=false after `begin()` took one undo step. */
@@ -43,15 +52,16 @@ export default function AdjustPanel({ clip }: { clip: MediaClip }) {
   return (
     <div className="adjust-panel">
       <div className="pill-tabs adjust-subtabs" role="tablist">
-        {(['basic', 'hsl', 'curves'] as const).map((t) => (
+        {SUB_TABS.map(([t, label]) => (
           <button key={t} role="tab" aria-selected={sub === t} className={`pill-tab ${sub === t ? 'active' : ''}`} onClick={() => setSub(t)}>
-            {t === 'basic' ? 'Basic' : t === 'hsl' ? 'HSL' : 'Curves'}
+            {label}
           </button>
         ))}
       </div>
       {sub === 'basic' && <BasicTab adj={adj} update={update} begin={begin} />}
       {sub === 'hsl' && <HslTab adj={adj} update={update} begin={begin} />}
       {sub === 'curves' && <CurvesTab adj={adj} update={update} begin={begin} />}
+      {sub === 'key' && <ChromaKeySection clip={clip} />}
     </div>
   )
 }

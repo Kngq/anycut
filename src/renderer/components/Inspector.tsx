@@ -9,9 +9,7 @@ import SpeedPanel from './SpeedPanel'
 import MotionBlurSection from './MotionBlurSection'
 import EffectsSection, { EffectPage } from './EffectsSection'
 import Section from './Section'
-import ChromaKeySection from './ChromaKeySection'
 import MaskSection, { freshMask } from './MaskSection'
-import { DEFAULT_CHROMA_KEY } from '@shared/chromaKey'
 import { BLEND_MODES } from '@shared/blendModes'
 import AudioCleanupFields from './AudioCleanupFields'
 import MuffleFields from './MuffleFields'
@@ -602,12 +600,6 @@ export default function Inspector() {
                 crop={{ cropped: !isFullCrop(clip.crop), onEdit: () => useCropEditor.getState().open(clip.id), onReset: () => setClipCrop(clip.id, undefined) }}
                 blend={isOverlay ? { mode: clip.blendMode ?? 'normal', onChange: (m) => setClipLook(clip.id, { blendMode: m === 'normal' ? undefined : m }) } : undefined}
               />
-              <Section
-                title="Green screen"
-                action={clip.chromaKey && <ResetButton title="Reset green screen" onClick={() => setClipLook(clip.id, { chromaKey: DEFAULT_CHROMA_KEY })} />}
-              >
-                <ChromaKeySection clip={clip} />
-              </Section>
               {clip.filter && filterDef(clip.filter.id) && (
                 <Section
                   title="Filter"

@@ -9,7 +9,7 @@ import '../layers.css'
 /** Settings of keys that were switched off this session, so switching back on restores them. */
 const switchedOff = new Map<string, ChromaKey>()
 
-/** Inspector → Green screen: makes one colour of the clip transparent. */
+/** Inspector → Adjust → Green screen: makes one colour of the clip transparent. */
 export default function ChromaKeySection({ clip }: { clip: MediaClip }) {
   const setClipLook = useProjectStore((s) => s.setClipLook)
   const picking = useKeyPicker((s) => s.clipId === clip.id)
@@ -23,10 +23,18 @@ export default function ChromaKeySection({ clip }: { clip: MediaClip }) {
       setClipLook(clip.id, { chromaKey: undefined })
     } else setClipLook(clip.id, { chromaKey: switchedOff.get(clip.id) ?? DEFAULT_CHROMA_KEY })
   }
+  // Leaving this tab puts the dropper away.
+  useEffect(() => () => useKeyPicker.getState().pick(null), [])
   return (
     <>
+      <div className="adj-head">
+        <span className="adj-head-title">Green screen</span>
+        <button className="link-button" disabled={!key} onClick={() => setClipLook(clip.id, { chromaKey: DEFAULT_CHROMA_KEY })}>
+          Reset
+        </button>
+      </div>
       <div className="field-row prop-row">
-        <label>Remove color</label>
+        <label>Remove a color</label>
         <div>
           <button className={`toggle-switch ${key ? 'on' : ''}`} role="switch" aria-checked={!!key} title="Make one color of this clip transparent" onClick={toggle}>
             <span className="toggle-knob" />
