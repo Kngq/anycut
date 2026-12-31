@@ -140,7 +140,7 @@ body,
   height: 100%;
   background: var(--bg-0);
   color: var(--text);
-  font-family: 'TikTok Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-ui);
   font-optical-sizing: auto;
   font-size: 12px;
   overflow: hidden;

@@ -394,11 +394,11 @@ function drawMediaError(ctx: CanvasRenderingContext2D, canvasW: number, canvasH:
   ctx.fillStyle = 'rgba(120, 20, 20, 0.85)'
   ctx.fillRect(0, canvasH / 2 - lineHeight * 2, canvasW, lineHeight * 4)
   ctx.fillStyle = 'white'
-  ctx.font = `bold ${lineHeight}px 'TikTok Sans', sans-serif`
+  ctx.font = `bold ${lineHeight}px 'Instrument Sans', sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText(`Can't play "${assetName}"`, canvasW / 2, canvasH / 2 - lineHeight * 0.6, canvasW - padding * 2)
-  ctx.font = `${lineHeight * 0.75}px 'TikTok Sans', sans-serif`
+  ctx.font = `${lineHeight * 0.75}px 'Instrument Sans', sans-serif`
   ctx.fillText(message, canvasW / 2, canvasH / 2 + lineHeight * 0.8, canvasW - padding * 2)
   ctx.restore()
 }
@@ -418,11 +418,11 @@ function drawOffline(ctx: CanvasRenderingContext2D, canvasW: number, canvasH: nu
   ctx.lineTo(0, canvasH)
   ctx.stroke()
   ctx.fillStyle = 'white'
-  ctx.font = `bold ${lh * 1.2}px 'TikTok Sans', sans-serif`
+  ctx.font = `bold ${lh * 1.2}px 'Instrument Sans', sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillText('Media offline', canvasW / 2, canvasH / 2 - lh * 0.8, canvasW - 32)
-  ctx.font = `${lh * 0.8}px 'TikTok Sans', sans-serif`
+  ctx.font = `${lh * 0.8}px 'Instrument Sans', sans-serif`
   ctx.fillText(assetName, canvasW / 2, canvasH / 2 + lh * 0.8, canvasW - 32)
   ctx.restore()
 }
