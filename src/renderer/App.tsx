@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import Toolbar from './components/Toolbar'
 import MediaBin from './components/MediaBin'
 import Preview from './components/Preview'
@@ -9,6 +9,7 @@ import ResizeHandle from './components/ResizeHandle'
 import Toasts from './components/Toasts'
 import CropDialog from './components/CropDialog'
 import KeyframeMenu from './components/KeyframeMenu'
+import AppDialogs, { useAppDialog } from './components/AppDialogs'
 import ExportDialog, { useExportDialog } from './components/ExportDialog'
 import { createCompoundClip } from './clipActions'
 import { deleteSelectedKeyframe, toggleSelectedKeyframe } from './state/keyframeStore'
@@ -22,6 +23,9 @@ import { useLayoutStore, type WindowLayout } from './state/layoutStore'
 import { pushMediaError, useToastStore } from './state/toastStore'
 import { useRecentsStore } from './state/recentsStore'
 import { setImportErrorHandler } from './media'
+import { useAppMenu } from './menuCommands'
+import { showHome, useViewStore } from './state/viewStore'
+import { isTextEntry } from './textEntry'
 
 /** The window's grid per layout: header, media panel, preview, inspector, timeline, and the bars
  *  between them. The panels keep their place in the tree, so switching doesn't restart the preview. */
@@ -33,7 +37,8 @@ const GRID_AREAS: Record<WindowLayout, string> = {
 }
 
 export default function App() {
-  const [view, setView] = useState<'home' | 'editor'>('home')
+  const view = useViewStore((s) => s.view)
+  useAppMenu()
   const mediaBinWidth = useLayoutStore((s) => s.mediaBinWidth)
   const inspectorWidth = useLayoutStore((s) => s.inspectorWidth)
   const timelineHeight = useLayoutStore((s) => s.timelineHeight)
@@ -69,16 +74,9 @@ export default function App() {
 
   useEffect(() => {
     if (view !== 'editor') return
-    /** Text entry only: Space and shortcuts still work with a button, slider or clip focused. */
-    function isTextEntry(el: HTMLElement | null): boolean {
-      if (!el) return false
-      if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true
-      if (el.tagName !== 'INPUT') return false
-      return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes((el as HTMLInputElement).type)
-    }
     function onKeyDown(e: KeyboardEvent) {
       if (voiceoverKeyDown(e)) return
-      if (useExportDialog.getState().open) return // the dialog is in front: no editing shortcuts
+      if (useExportDialog.getState().open || useAppDialog.getState().open) return // a dialog is in front: no editing shortcuts
       const target = e.target as HTMLElement | null
       // Space always plays / pauses the preview, whatever has focus (a clip, a button, the
       // timeline's scroll area), except while typing. Handled in the capture phase so a focused
@@ -197,7 +195,13 @@ export default function App() {
   }, [view, isPlaying, selectedClipId, setIsPlaying, splitClipAtPlayhead, removeClip, undo, redo, toggleClipFlipH, rotateClip])
 
   if (view === 'home') {
-    return <Home onEnterEditor={() => setView('editor')} />
+    return (
+      <>
+        <Home />
+        <AppDialogs />
+        <Toasts />
+      </>
+    )
   }
 
   return (
@@ -210,7 +214,7 @@ export default function App() {
       }}
     >
       <div style={{ gridArea: 'head' }}>
-        <Toolbar onGoHome={() => setView('home')} />
+        <Toolbar onGoHome={showHome} />
       </div>
       <div className="pane" style={{ gridArea: 'bin' }}>
         <MediaBin />
@@ -229,6 +233,7 @@ export default function App() {
       </div>
       <CropDialog />
       <ExportDialog />
+      <AppDialogs />
       <KeyframeMenu />
       <Toasts />
     </div>

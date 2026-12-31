@@ -121,6 +121,13 @@ const api: AnycutApi = {
     ipcRenderer.on('export:progress', listener)
     return () => ipcRenderer.removeListener('export:progress', listener)
   },
+  setMenuState: (state) => ipcRenderer.send('menu:state', state),
+  onMenuCommand: (cb) => {
+    const listener = (_e: unknown, ...args: Parameters<typeof cb>) => cb(...args)
+    ipcRenderer.on('menu:command', listener)
+    return () => ipcRenderer.removeListener('menu:command', listener)
+  },
+  textEdit: (edit) => ipcRenderer.send('menu:textEdit', edit),
   fileUrl: toFileUrl,
   getPathForFile: (file) => webUtils.getPathForFile(file)
 }

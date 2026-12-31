@@ -1,0 +1,32 @@
+.app-dialog {
+  width: min(460px, calc(100vw - 40px));
+  max-height: calc(100vh - 100px);
+}
+
+.app-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.app-dialog h3 {
+  margin: 14px 0 4px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.app-dialog h3:first-child {
+  margin-top: 0;
+}
+
+.shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 0;
+}
+
+.shortcut-keys {
+  color: var(--text-dim);
+  white-space: nowrap;
+}

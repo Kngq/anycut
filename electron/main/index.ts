@@ -25,6 +25,7 @@ import { abortExportOnQuit, cancelExport, exportProject, exportTarget, extractAu
 import { cancelCleanAudio, cleanAudio } from './audioCleanup'
 import { detectBeatsInFile } from './beats'
 import { installMicPermission, microphoneAccess, saveVoiceover } from './voiceover'
+import { installMenu } from './menu'
 import type { CleanupSettings } from '@shared/audioCleanup'
 import { overlayBegin, overlayBlank, overlayDiscard, overlayFrame, overlayPattern } from './textOverlay'
 import { handleMediaRequest } from './mediaProtocol'
@@ -62,6 +63,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let win: BrowserWindow | null = null
+let menu: ReturnType<typeof installMenu> | null = null
 
 // In development the window must never steal focus from whatever the developer (or an agent's
 // user) is working in: it is created hidden and shown inactive. Packaged builds behave normally.
@@ -79,6 +81,11 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false
     }
+  })
+
+  win.on('closed', () => {
+    win = null
+    menu?.windowClosed()
   })
 
   // A file dropped outside a drop zone would otherwise replace the editor with that file.
@@ -99,6 +106,7 @@ function createWindow() {
 app.whenReady().then(() => {
   protocol.handle(MEDIA_SCHEME, handleMediaRequest)
   installMicPermission({ devServerUrl: VITE_DEV_SERVER_URL, indexFile: path.join(__dirname, '../../dist/index.html') })
+  menu = installMenu(() => win, createWindow)
   createWindow()
 })
 

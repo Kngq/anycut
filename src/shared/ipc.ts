@@ -1,3 +1,4 @@
+import type { MenuCommand, MenuState, TextEdit } from './appMenu'
 import type { CaptionWord, ExportSettings, MediaAsset, MotionBlurSettings, Project, StabilizeLevel, SubjectCutout, ThumbnailCover, Waveform } from './types'
 import type { CaptionSource } from './captions'
 import type { CaptionModelId } from './captionModels'
@@ -299,6 +300,10 @@ export interface AnycutApi {
   stabilize(path: string, level: StabilizeLevel): Promise<MotionBlurResult>
   cancelStabilize(): Promise<void>
   onStabilizeProgress(cb: (ratio: number) => void): () => void
+  /** The menu bar (shared/appMenu.ts): its state, its commands, and edits to the focused text box. */
+  setMenuState(state: MenuState): void
+  onMenuCommand(cb: (command: MenuCommand, arg: string | undefined, fromKey: boolean) => void): () => void
+  textEdit(edit: TextEdit): void
   fileUrl(path: string): string
   /** Absolute path of a File from a drag-and-drop (File.path was removed in Electron 32). */
   getPathForFile(file: File): string

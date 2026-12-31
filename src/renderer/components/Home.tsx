@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { useProjectStore } from '../state/projectStore'
 import { useRecentsStore } from '../state/recentsStore'
-import { loadOpenedProject } from '../projectIO'
+import { newProject, openProject, openRecent } from '../menuCommands'
 import logoUrl from '../assets/logo.png'
 
 function formatRelativeTime(ts: number): string {
@@ -15,33 +14,13 @@ function formatRelativeTime(ts: number): string {
   return new Date(ts).toLocaleDateString()
 }
 
-export default function Home({ onEnterEditor }: { onEnterEditor: () => void }) {
-  const newProject = useProjectStore((s) => s.newProject)
+export default function Home() {
   const recents = useRecentsStore((s) => s.recents)
   const removeRecent = useRecentsStore((s) => s.removeRecent)
   const [missing, setMissing] = useState<Set<string>>(new Set())
 
-  function handleCreate() {
-    newProject()
-    void window.api.lockProject(null)
-    onEnterEditor()
-  }
-
-  async function handleOpenDialog() {
-    const result = await window.api.openProjectDialog()
-    if (!result) return
-    loadOpenedProject(result)
-    onEnterEditor()
-  }
-
   async function handleOpenRecent(path: string) {
-    const result = await window.api.openProjectAtPath(path)
-    if (!result) {
-      setMissing((s) => new Set(s).add(path))
-      return
-    }
-    loadOpenedProject(result)
-    onEnterEditor()
+    if (!(await openRecent(path))) setMissing((s) => new Set(s).add(path))
   }
 
   return (
@@ -56,7 +35,7 @@ export default function Home({ onEnterEditor }: { onEnterEditor: () => void }) {
             <span className="home-nav-icon">⌂</span>
             Home
           </div>
-          <button className="home-nav-action" onClick={handleOpenDialog}>
+          <button className="home-nav-action" onClick={() => void openProject()}>
             <span className="home-nav-icon">⤒</span>
             Open Project…
           </button>
@@ -64,7 +43,7 @@ export default function Home({ onEnterEditor }: { onEnterEditor: () => void }) {
       </aside>
 
       <main className="home-main">
-        <button className="home-create-banner" onClick={handleCreate}>
+        <button className="home-create-banner" onClick={newProject}>
           <span className="home-create-icon">+</span>
           Create project
         </button>
