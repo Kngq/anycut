@@ -76,6 +76,9 @@ function createWindow() {
     width: 1440,
     height: 900,
     show: false,
+    // The app draws its own title bar there (components/TitleBar.tsx). Elsewhere the system's stays,
+    // because the menus live in it.
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 13 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.mjs'),
       contextIsolation: true,

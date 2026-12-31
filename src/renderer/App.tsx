@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import Toolbar from './components/Toolbar'
+import TitleBar, { HomeDragStrip } from './components/TitleBar'
 import MediaBin from './components/MediaBin'
 import Preview from './components/Preview'
 import Timeline from './components/Timeline'
@@ -24,7 +24,7 @@ import { pushMediaError, useToastStore } from './state/toastStore'
 import { useRecentsStore } from './state/recentsStore'
 import { setImportErrorHandler } from './media'
 import { useAppMenu } from './menuCommands'
-import { showHome, useViewStore } from './state/viewStore'
+import { useViewStore } from './state/viewStore'
 import { isTextEntry } from './textEntry'
 
 /** The window's grid per layout: header, media panel, preview, inspector, timeline, and the bars
@@ -197,6 +197,7 @@ export default function App() {
   if (view === 'home') {
     return (
       <>
+        <HomeDragStrip />
         <Home />
         <AppDialogs />
         <Toasts />
@@ -214,7 +215,7 @@ export default function App() {
       }}
     >
       <div style={{ gridArea: 'head' }}>
-        <Toolbar onGoHome={showHome} />
+        <TitleBar />
       </div>
       <div className="pane" style={{ gridArea: 'bin' }}>
         <MediaBin />

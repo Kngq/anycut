@@ -41,7 +41,7 @@ inspired by CapCut's UX, using its own `.fcproj` JSON project format. The guidin
   (short/default/tall via `TRACK_HEIGHTS`), `useProxies`.
 - `src/renderer/state/toastStore.ts` — non-modal notification stack (`Toasts.tsx`).
 - `src/renderer/components/` — `Timeline.tsx`, `Preview.tsx`, `Inspector.tsx`, `MediaBin.tsx`,
-  `Toolbar.tsx`, `Home.tsx`, `EffectPreview.tsx`, `CaptionsPanel.tsx`, `BackgroundRemovalButton.tsx`,
+  `TitleBar.tsx`, `Home.tsx`, `EffectPreview.tsx`, `CaptionsPanel.tsx`, `BackgroundRemovalButton.tsx`,
   `SpeedPanel.tsx`, `StorageSection.tsx`.
 - `electron/main/` — `export.ts`, `cache.ts` (content-keyed derived-media cache), `proxy.ts`,
   `probe.ts`, `thumbnails.ts`, `waveform.ts`, `relink.ts` (missing-media), `captions.ts` + `captionWorker.ts`
@@ -71,7 +71,7 @@ Recently added (this track of work — all on `main`, pushed to github.com/Kngq/
 6. **Multiple video/audio tracks** — add-track buttons in the timeline toolbar (model + export
    already supported overlays; this adds the UI + per-lane drop routing).
 7. **Aspect ratio** — `ASPECT_PRESETS` (portrait/landscape/square/4:3/cinema) + `setCanvasSize`
-   store action + a Toolbar dropdown. Preview + export both read `project.canvas`.
+   store action + `AspectButton.tsx`, at the bottom right of the preview. Preview + export both read `project.canvas`.
 8. **Background removal (scaffold)** — `electron/main/background.ts`: optional `onnxruntime-node`
    + a once-downloaded U²-Net ONNX model; ffmpeg frames → per-frame matte → alpha → ProRes 4444.
    UI: "Background removal (beta)" in the Inspector Video tab. Graceful when runtime/model absent.
@@ -715,7 +715,7 @@ Measured in the app (1080p, GOP 250): reversed 43% → 0% black frames, curve 7%
 - **Icons:** built from the user's mark.
   - `build/icon.png`: macOS grid with shadow.
   - `build/icon.icns`, `build/icon.ico`, `build/icon-full.png` (Linux).
-  - `src/renderer/assets/logo.png`: Home sidebar and toolbar.
+  - `src/renderer/assets/logo.png`: Home sidebar.
   - `public/favicon.png`.
 - **Packaging (electron-builder, `build` key in package.json):**
   - ffmpeg / ffprobe / onnxruntime-node / sharp are `asarUnpack`ed.
@@ -984,3 +984,11 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
 
 ## Audio tab in the Inspector (2026-12-31)
 - A video clip's sound controls (`AudioFields` in `Inspector.tsx`: volume, mute, muffle, noise, loudness) have their own tab beside Video. Pictures and silent videos don't get it. A clip on an audio track has no tabs and shows the same controls as its whole panel.
+
+## Menu bar, title bar and layouts (2026-12-31)
+- The old header is gone. Its actions are in the menu bar, named and ordered like CapCut's (read from the running app): CapCut's items plus Open, Open Recent, Save and Save As. Left out because anycut has nothing behind them: New timeline, Network Testing, Terms of Service, Privacy Policy.
+- `shared/appMenu.ts` describes the menu, `electron/main/menu.ts` builds it, `renderer/menuCommands.ts` runs the commands and sends the state (`setMenuState`) that ticks and greys out items. A new item needs its command in the first and last of these.
+- **Edit items are never greyed out**: on macOS a disabled item swallows its shortcut, so ⌘C would stop working in text boxes. `runMenuCommand` sends them to the focused text box or to the timeline. Editing keys are still handled in `App.tsx`; a command that arrives from a shortcut (`fromKey`) is ignored when App has already done it.
+- The app menu says "Electron" when run from code: macOS takes that name from Electron's own bundle. Packaged builds say anycut.
+- macOS: `titleBarStyle: 'hidden'` and `components/TitleBar.tsx` (name, unsaved changes, export progress, Export). Windows and Linux keep the system bar, with the menus under it.
+- Layouts (anycut > Layout) are grid areas in `App.tsx`, so switching never remounts the preview. Media and Attributes give that side panel the full height, Vertical gives it to the preview.

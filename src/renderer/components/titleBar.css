@@ -1,0 +1,71 @@
+.title-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  height: 40px;
+  padding: 0 8px 0 12px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Drags the window; a double-click zooms it, as on any Mac title bar. */
+.title-bar.mac,
+.home-drag {
+  -webkit-app-region: drag;
+}
+
+.title-bar.mac {
+  padding-left: 80px;
+}
+
+.title-bar button {
+  -webkit-app-region: no-drag;
+}
+
+.title-bar-status {
+  overflow: hidden;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title-bar-name {
+  max-width: 40vw;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title-bar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title-bar-actions .progress-bar {
+  flex: 0 1 160px;
+}
+
+button.title-bar-export {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+}
+
+.home-drag {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 40px;
+}
+
+/* Nothing to click may sit under the strip. */
+.home-drag + .home .home-sidebar,
+.home-drag + .home .home-main {
+  padding-top: 48px;
+}

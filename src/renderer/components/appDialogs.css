@@ -5,6 +5,7 @@
 
 .app-dialog-body {
   min-height: 0;
+  padding-right: 10px;
   overflow-y: auto;
 }
 
@@ -15,7 +16,7 @@
   font-weight: 600;
 }
 
-.app-dialog h3:first-child {
+.app-dialog h3:first-child:not(section + section > h3) {
   margin-top: 0;
 }
 

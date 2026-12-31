@@ -4,7 +4,7 @@ import type { ExportSettings, Project } from '@shared/types'
 import { isAudioOnly } from '@shared/exportSettings'
 import { bakeTextOverlay } from './textOverlay'
 
-/** One export at a time; the Toolbar shows its progress whoever started it. */
+/** One export at a time; the title bar shows its progress whoever started it. */
 interface ExportStatus {
   running: boolean
   progress: ExportProgress | null

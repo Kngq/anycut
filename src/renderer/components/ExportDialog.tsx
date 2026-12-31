@@ -155,7 +155,7 @@ function Dialog() {
               <div className="progress-bar-fill" style={{ width: `${pct}%` }} />
             </div>
             <div className="modal-actions">
-              <button onClick={hide} title="Close this window. The export carries on and its progress shows in the toolbar.">
+              <button onClick={hide} title="Close this window. The export carries on and its progress shows at the top of the window.">
                 Keep editing
               </button>
               <span className="spacer" />
