@@ -207,6 +207,26 @@ function VolumeRow({ clip }: { clip: MediaClip }) {
   )
 }
 
+/** A clip's sound controls: the Audio tab of a video, the whole panel of an audio clip. */
+function AudioFields({ clip, hasAudio }: { clip: MediaClip; hasAudio: boolean }) {
+  const updateMediaClipProps = useProjectStore((s) => s.updateMediaClipProps)
+  return (
+    <>
+      <VolumeRow clip={clip} />
+      <div className="field-row prop-row">
+        <label>Mute</label>
+        <div>
+          <button className={`toggle-switch ${clip.muted ? 'on' : ''}`} role="switch" aria-checked={clip.muted} title="Mute" onClick={() => updateMediaClipProps(clip.id, { muted: !clip.muted })}>
+            <span className="toggle-knob" />
+          </button>
+        </div>
+      </div>
+      {hasAudio && <MuffleFields clip={clip} />}
+      {hasAudio && <AudioCleanupFields key={clip.id} clip={clip} />}
+    </>
+  )
+}
+
 /** Small looping preview of an animation preset on a tile (runs while hovered or selected). */
 function AnimationTile({ def, selected, onPick }: { def: AnimationDef | null; selected: boolean; onPick: () => void }) {
   const [hover, setHover] = useState(false)
@@ -341,7 +361,7 @@ export default function Inspector() {
   const selectedClipId = useProjectStore((s) => s.selectedClipId)
   const useProxies = useLayoutStore((s) => s.useProxies)
   const setUseProxies = useLayoutStore((s) => s.setUseProxies)
-  const [tab, setTab] = useState<'video' | 'speed' | 'animation' | 'adjust' | 'mask' | 'tracking'>('video')
+  const [tab, setTab] = useState<'video' | 'audio' | 'speed' | 'animation' | 'adjust' | 'mask' | 'tracking'>('video')
   const inspectorRequest = useInspectorRequest((s) => s.request)
   useEffect(() => {
     if (inspectorRequest) setTab(inspectorRequest.tab)
@@ -442,9 +462,12 @@ export default function Inspector() {
   const asset = clip.kind === 'media' ? project.assets.find((a) => a.id === clip.assetId) : undefined
   // Motion tracking for images (text has its own Tracking tab below).
   const canTrack = showTabs && asset?.kind === 'image'
+  // Pictures and silent videos have no sound to adjust.
+  const canHear = showTabs && !!asset?.hasAudio
   // A tab the selected clip doesn't have (e.g. Tracking on a video) falls back to Video.
-  const activeTab = (tab === 'tracking' && !canTrack) || ((tab === 'adjust' || tab === 'mask') && asset?.kind === 'audio') ? 'video' : tab
+  const activeTab = (tab === 'tracking' && !canTrack) || (tab === 'audio' && !canHear) || ((tab === 'adjust' || tab === 'mask') && asset?.kind === 'audio') ? 'video' : tab
   const showVideoTab = !showTabs || activeTab === 'video'
+  const showAudioTab = canHear && activeTab === 'audio'
   const showSpeedTab = showTabs && activeTab === 'speed'
   const showAnimationTab = showTabs && activeTab === 'animation'
   const showAdjustTab = showTabs && activeTab === 'adjust'
@@ -460,6 +483,9 @@ export default function Inspector() {
       {showTabs && (
         <div className="inspector-tabs">
           <button className={`inspector-tab ${activeTab === 'video' ? 'active' : ''}`} onClick={() => setTab('video')}>Video</button>
+          {canHear && (
+            <button className={`inspector-tab ${tab === 'audio' ? 'active' : ''}`} onClick={() => setTab('audio')}>Audio</button>
+          )}
           <button className={`inspector-tab ${tab === 'speed' ? 'active' : ''}`} onClick={() => setTab('speed')}>Speed</button>
           <button className={`inspector-tab ${tab === 'animation' ? 'active' : ''}`} onClick={() => setTab('animation')}>Animation</button>
           {asset?.kind !== 'audio' && (
@@ -648,20 +674,18 @@ export default function Inspector() {
               )}
             </>
           )}
-          <Section title="Audio">
-            <VolumeRow clip={clip} />
-            <div className="field-row prop-row">
-              <label>Mute</label>
-              <div>
-                <button className={`toggle-switch ${clip.muted ? 'on' : ''}`} role="switch" aria-checked={clip.muted} title="Mute" onClick={() => updateMediaClipProps(clip.id, { muted: !clip.muted })}>
-                  <span className="toggle-knob" />
-                </button>
-              </div>
-            </div>
-            {asset?.hasAudio && <MuffleFields clip={clip} />}
-            {asset?.hasAudio && <AudioCleanupFields key={clip.id} clip={clip} />}
-          </Section>
+          {track.type === 'audio' && (
+            <Section title="Audio">
+              <AudioFields clip={clip} hasAudio={!!asset?.hasAudio} />
+            </Section>
+          )}
         </>
+      )}
+
+      {clip.kind === 'media' && showAudioTab && (
+        <div className="insp-section-body">
+          <AudioFields clip={clip} hasAudio />
+        </div>
       )}
 
       {clip.kind === 'effect' && <EffectsSection key={clip.id} clip={clip} title="Effects on everything below" onEdit={editEffect} />}

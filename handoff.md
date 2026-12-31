@@ -883,7 +883,7 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
   right frames).
 
 ## Muffled sound (2026-12-26)
-- Inspector > Audio > Muffle (one switch, one Strength slider), or right-click > Muffle sound for the whole selection. `clip.muffle` is the strength, 0..1.
+- Inspector > Audio tab > Muffle (one switch, one Strength slider), or right-click > Muffle sound for the whole selection. `clip.muffle` is the strength, 0..1.
 - From a reel Khanh sent (DaVinci Resolve: equalizer band 6 as a high cut at 300-600 Hz, shown at 370 and then 270). One 12 dB/octave low-pass; 50 % is 400 Hz, 64 % is the reel's 270 Hz (`shared/muffle.ts`).
 - Nothing is baked: the preview uses a Web Audio BiquadFilterNode between the clip's `<audio>` and its gain (`setMuffle` in Preview.tsx), export the matching ffmpeg `lowpass`. **Change them together.**
 - Export filters the source before trimming it, so a cut inside muffled music doesn't click.
@@ -981,3 +981,6 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
 - Moving pictures are sheets in `resources/effects`, registered in `renderer/effectAssets.ts`. `scripts/genParticleSheets.mjs` draws the gold dust and light trails, `scripts/genSkeleton.mjs` the skeleton (add a frame number to see one big in /tmp). Sheet sizes must match the `Sheet` in the recipe.
 - `drawbox` paints the wrong colour on `gbrp`, and `overlay` with premultiplied alpha darkens on it: the kit avoids both.
 - Skeleton pull-down is an Out animation, not an effect: an `AnimationDef` with `effect` is drawn by that recipe over the animation's window. `clipEffects()` (`animations.ts`) adds it after the clip's own effects; preview and export both read a media clip's effects through it. `CUTS` says which part of the picture an effect takes away, so a clip above others is see-through there. On the main track that part is black.
+
+## Audio tab in the Inspector (2026-12-31)
+- A video clip's sound controls (`AudioFields` in `Inspector.tsx`: volume, mute, muffle, noise, loudness) have their own tab beside Video. Pictures and silent videos don't get it. A clip on an audio track has no tabs and shows the same controls as its whole panel.
