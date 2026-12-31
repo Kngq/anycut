@@ -834,6 +834,7 @@ Measured in the app (1080p, GOP 250): reversed 43% → 0% black frames, curve 7%
 
 **Green screen, masks, blend modes**
 - A clip with any of these, or an overlay with effects, is drawn on its own layer first (`renderer/clipLayer.ts`; export: `shared/layerGraph.ts`). An overlay's effects no longer touch the video under it.
+- Masks have their own Inspector tab, Mask, beside Video, Speed, Animation and Adjust.
 - `setClipLook` sets all three. Blend modes are for overlays only.
 - Known gaps: the Vignette effect's falloff differs a little between preview and export; a transparent picture alone on the main track exports the colours hidden in its transparent parts.
 

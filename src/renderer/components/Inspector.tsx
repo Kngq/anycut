@@ -451,7 +451,7 @@ export default function Inspector() {
   const selectedClipId = useProjectStore((s) => s.selectedClipId)
   const useProxies = useLayoutStore((s) => s.useProxies)
   const setUseProxies = useLayoutStore((s) => s.setUseProxies)
-  const [tab, setTab] = useState<'video' | 'speed' | 'animation' | 'adjust' | 'tracking'>('video')
+  const [tab, setTab] = useState<'video' | 'speed' | 'animation' | 'adjust' | 'mask' | 'tracking'>('video')
   const inspectorRequest = useInspectorRequest((s) => s.request)
   useEffect(() => {
     if (inspectorRequest) setTab(inspectorRequest.tab)
@@ -563,11 +563,12 @@ export default function Inspector() {
   // Motion tracking for images (text has its own Tracking tab below).
   const canTrack = showTabs && asset?.kind === 'image'
   // A tab the selected clip doesn't have (e.g. Tracking on a video) falls back to Video.
-  const activeTab = (tab === 'tracking' && !canTrack) || (tab === 'adjust' && asset?.kind === 'audio') ? 'video' : tab
+  const activeTab = (tab === 'tracking' && !canTrack) || ((tab === 'adjust' || tab === 'mask') && asset?.kind === 'audio') ? 'video' : tab
   const showVideoTab = !showTabs || activeTab === 'video'
   const showSpeedTab = showTabs && activeTab === 'speed'
   const showAnimationTab = showTabs && activeTab === 'animation'
   const showAdjustTab = showTabs && activeTab === 'adjust'
+  const showMaskTab = showTabs && activeTab === 'mask'
   const showTrackingTab = canTrack && activeTab === 'tracking'
 
   return (
@@ -579,6 +580,9 @@ export default function Inspector() {
           <button className={`inspector-tab ${tab === 'animation' ? 'active' : ''}`} onClick={() => setTab('animation')}>Animation</button>
           {asset?.kind !== 'audio' && (
             <button className={`inspector-tab ${tab === 'adjust' ? 'active' : ''}`} onClick={() => setTab('adjust')}>Adjust</button>
+          )}
+          {asset?.kind !== 'audio' && (
+            <button className={`inspector-tab ${tab === 'mask' ? 'active' : ''}`} onClick={() => setTab('mask')}>Mask</button>
           )}
           {canTrack && (
             <button className={`inspector-tab ${tab === 'tracking' ? 'active' : ''}`} onClick={() => setTab('tracking')}>Tracking</button>
@@ -725,9 +729,6 @@ export default function Inspector() {
                 crop={{ cropped: !isFullCrop(clip.crop), onEdit: () => useCropEditor.getState().open(clip.id), onReset: () => setClipCrop(clip.id, undefined) }}
                 blend={isOverlay ? { mode: clip.blendMode ?? 'normal', onChange: (m) => setClipLook(clip.id, { blendMode: m === 'normal' ? undefined : m }) } : undefined}
               />
-              <Section title="Mask" action={clip.mask && <ResetButton title="Reset mask" onClick={() => setClipLook(clip.id, { mask: freshMask(clip.mask!.shape, clip, asset) })} />}>
-                <MaskSection clip={clip} asset={asset} />
-              </Section>
               <Section
                 title="Green screen"
                 action={clip.chromaKey && <ResetButton title="Reset green screen" onClick={() => setClipLook(clip.id, { chromaKey: DEFAULT_CHROMA_KEY })} />}
@@ -824,6 +825,11 @@ export default function Inspector() {
 
       {clip.kind === 'media' && showAnimationTab && <AnimationPanel clip={clip} />}
       {clip.kind === 'media' && showAdjustTab && <AdjustPanel key={clip.id} clip={clip} />}
+      {clip.kind === 'media' && showMaskTab && (
+        <Section title="Shape" action={clip.mask && <ResetButton title="Reset mask" onClick={() => setClipLook(clip.id, { mask: freshMask(clip.mask!.shape, clip, asset) })} />}>
+          <MaskSection clip={clip} asset={asset} />
+        </Section>
+      )}
 
       {showTransition && showVideoTab && (
         <Section title="Transition">
