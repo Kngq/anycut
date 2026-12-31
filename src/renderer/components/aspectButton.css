@@ -1,0 +1,28 @@
+.pv-tool.aspect-button {
+  width: auto;
+  gap: 5px;
+  padding: 0 7px 0 5px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pv-tool.aspect-button.open {
+  background: var(--bg-3);
+}
+
+.aspect-icon {
+  flex: none;
+}
+
+.aspect-menu {
+  min-width: 150px;
+}
+
+.aspect-menu .ctx-item {
+  gap: 9px;
+}
+
+.aspect-menu .ctx-item.current,
+.aspect-menu .ctx-item.current .ctx-shortcut {
+  color: var(--accent);
+}

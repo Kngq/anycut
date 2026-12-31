@@ -35,6 +35,7 @@ import { activeEffectClips, pictureTracks } from '@shared/effectLayers'
 import MaskHandles, { type MaskHandlesRef } from './MaskHandles'
 import SubjectPicker, { type SubjectPickerRef } from './SubjectPicker'
 import { boxPoint, dragStretch, pointInBox, scaleTransform, snapAxis, type CanvasBox } from '@shared/transformEdit'
+import AspectButton from './AspectButton'
 import { useCropEditor } from './CropDialog'
 import { muffleCutoff, MUFFLE_Q_DB } from '@shared/muffle'
 import { playableCleanup, reportMissingCleanup } from '../state/audioCleanupStore'
@@ -1571,6 +1572,7 @@ export default function Preview() {
             </svg>
           </button>
         )}
+        {!isFullscreen && <AspectButton />}
         <button
           className="pv-tool pv-fullscreen"
           title={isFullscreen ? 'Exit full screen (Esc)' : 'Full screen'}
