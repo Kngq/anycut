@@ -2917,8 +2917,9 @@ input[type='range'].tl-zoom {
   border: none;
   background: transparent;
   color: var(--text);
-  font-size: 11.5px;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 14.5px;
+  font-weight: 650;
   cursor: pointer;
 }
 .insp-section-toggle:hover {
@@ -3445,8 +3446,9 @@ input[type='range'].tl-zoom {
   margin: 2px 0 10px;
 }
 .adj-head-title {
-  font-size: 12px;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 14.5px;
+  font-weight: 650;
   color: var(--text);
 }
 .link-button:disabled {
@@ -3571,8 +3573,9 @@ input[type='range'].adj-grad::-webkit-slider-runnable-track {
   margin-bottom: 18px;
 }
 .adjust-bin-title {
-  font-size: 12px;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 14.5px;
+  font-weight: 650;
   color: var(--text);
   margin-bottom: 10px;
 }
