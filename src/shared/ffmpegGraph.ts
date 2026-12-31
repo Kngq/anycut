@@ -11,7 +11,7 @@ import { CLARITY_FALLOFF, CLARITY_SIGMA, type ParsedLut } from './adjust'
 import { activeBlend } from './blendModes'
 import { blendGraph, blurWithAlpha, escapeFilterPath, FLATTEN_ON_BLACK, keepAlpha, keyGraph, maskGraph, TO_BLEND_RGB, type GraphCtx } from './layerGraph'
 import { effectNeedsSubgraph, effectToFfmpegFilters, explosionSubgraph, isGeometryEffect, mirrorSubgraph, transitionToXfade, zoomBlurSubgraph } from './effects'
-import { gridSize, moveTrackAss, moveTrackFilters, type MoveTrackProbe } from './moveTrack'
+import { gridSize, moveTrackAss, type MoveTrackProbe } from './moveTrack'
 import { pixelStretchSubgraph } from './pixelStretch'
 import { audioOnlyArgs, DEFAULT_EXPORT_SETTINGS, isAudioOnly, NO_SOUND_MESSAGE, videoOutput } from './exportSettings'
 import { choppyEffect, choppySmearFilters, choppySubgraph } from './choppy'
@@ -556,7 +556,7 @@ export function buildFfmpegPlan(
         }
         const gray = opts.moveTracks?.[index]
         const path = layerCtx.file(`movetrack-${index}.ass`, () => moveTrackAss(effect, width, height, fps, Math.ceil(clip.duration * fps) + 1, gray))
-        const chain = [...moveTrackFilters(effect, fps), 'format=yuv420p', 'setparams=colorspace=bt709', `ass=filename=${escapeFilterPath(path)}`].join(',')
+        const chain = `format=yuv420p,setparams=colorspace=bt709,ass=filename=${escapeFilterPath(path)}`
         const run = (from: string) => {
           const out = nextLabel('fxmt')
           filters.push(`[${from}]${chain}[${out}]`)

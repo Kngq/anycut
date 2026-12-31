@@ -942,15 +942,15 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
 - Default lengths are CapCut's: 0.7, 0.4, 0.6 and 0.5 s. `scripts/testExportPlates.ts` checks frame counts and the look of the steps.
 
 ## Move Track effect (2026-12-26)
-- Hollow boxes with `x,y` labels sit on whatever moves, about half with an X through them, over a trail, a teal tint
-  and VHS static. CapCut's effect of this name was the reference for the look; the code is our own. It has nine
-  adjustments. What Speed, Label color and Box size stand for in CapCut wasn't clear, so those are our reading.
+- Plain hollow boxes sit on whatever moves, and nothing else is drawn. On 2026-12-31 Khanh asked for the boxes alone,
+  so the X lines, position labels, trail, tint and VHS static went. Adjustments: speed, number, size, color, opacity.
+  Settings for the removed parts in older projects are ignored.
 - `src/shared/moveTrack.ts` holds everything. Boxes come from a 96 px gray copy of the picture, compared with the one
-  from the previous placing. All but the trail and the loss of colour is one list of polygons that the preview fills on
-  the canvas and export writes to an `.ass` file for ffmpeg's `ass` filter.
+  from the previous placing. They are one list of polygons that the preview fills on the canvas and export writes to an
+  `.ass` file for ffmpeg's `ass` filter.
 - Export runs ffmpeg twice when a project uses it: `buildFfmpegPlan(…, { moveTracks: 'probe' })` +
   `moveTrackProbeArgs` write the small gray frames, and those go back in as `moveTracks` (`electron/main/export.ts`).
   A plan built without them draws the effect without boxes.
 - Preview and export can place some boxes differently: they sample slightly different pixels, and the preview has
-  no earlier picture after a jump, when it marks the busiest parts instead. The trail only shows while playing.
+  no earlier picture after a jump, when it marks the busiest parts instead.
 - Test: `npx tsx scripts/testExportMoveTrack.ts` (goes through the app's own export code).
