@@ -3099,6 +3099,20 @@ input[type='range'].tl-zoom {
   background: linear-gradient(135deg, #5aa9ff, #00c1cd 60%, #7ef2c8);
   will-change: transform, opacity;
 }
+.anim-tile-box.large {
+  position: relative;
+  width: 86%;
+  height: 86%;
+  overflow: hidden;
+}
+.anim-tile-walker {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  aspect-ratio: 400 / 512;
+  background-size: 1000% 400%;
+  transform: translateX(-50%);
+}
 .anim-tile-label {
   font-size: 11px;
   text-align: center;

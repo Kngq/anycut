@@ -5,6 +5,7 @@
  * are module-level and only ever grow, so playback allocates nothing per frame.
  */
 import { applyPostEffects, effectGeometry, isGeometryEffect } from '@shared/effects'
+import { CUTS } from '@shared/fx'
 import { effectParam, type BlendMode, type ChromaKey, type ClipEffect, type ClipMask } from '@shared/types'
 import { maskImageSize, maskKey, rasterizeMask } from '@shared/mask'
 import { choppyEffect, choppyHeldFrame, choppySmearFrames } from '@shared/choppy'
@@ -204,6 +205,8 @@ export function renderClipLayer(
       ctx.drawImage(copy.canvas, 0, 0, w, h, 0, 0, w, h)
       ctx.globalCompositeOperation = 'source-over'
     }
+    const cut = CUTS[e.type]?.((key) => effectParam(e, key))
+    if (cut) ctx.clearRect(0, 0, w, Math.round((typeof cut === 'number' ? cut : cut.at(localT)) * h))
   }
   if (look.mask) {
     const m = maskImage(look.clipId, look.mask, w, h)

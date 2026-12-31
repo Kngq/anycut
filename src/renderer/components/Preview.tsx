@@ -7,6 +7,7 @@ import { applyEffectLayer, needsLayer, renderClipLayer, type ClipLook } from '..
 import { activeBlend } from '@shared/blendModes'
 import { getParsedLut } from '../state/lutStore'
 import { useProjectStore } from '../state/projectStore'
+import { clipEffects } from '@shared/animations'
 import type { Clip, ClipTransform, MediaAsset, MediaClip, Project, Track } from '@shared/types'
 import { clipVolumeAt, editTransformAt, transformAt } from '@shared/keyframes'
 import { activeEffects, clipAudioFadeGain, clipFadeGain, clipSpeedAt, interpolateTransform, isFullCrop, projectDuration, sourceTimeFor, stretchOf, formatMMSS } from '@shared/types'
@@ -1294,7 +1295,7 @@ export default function Preview() {
         // same ones export plays.
         // Choppy shutter: the picture stays on an earlier frame, with its effects (and on the main
         // track its movement) as they were then, like export.
-        const effects = activeEffects(clip)
+        const effects = clipEffects(clip)
         const choppy = picking === clip.id ? undefined : choppyEffect(effects)
         const { fps } = project.canvas
         const clipFrame = Math.floor(localT * fps + 1e-3)

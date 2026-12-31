@@ -16,6 +16,8 @@ import MuffleFields from './MuffleFields'
 import StabilizeSection from './StabilizeSection'
 import { filterDef } from '@shared/filters'
 import { animationsOfKind, poseAt, type AnimationDef, type AnimationKind } from '@shared/animations'
+import { pullCell, pullEdge, pullFrame, pullWalk, SKELETON_SHEET } from '@shared/fx/skeletonPull'
+import { skeletonUrl } from '../effectAssets'
 import { useTransformAtPlayhead, useVolumeAtPlayhead } from './KeyframeControls'
 import { setTransformValues, setVolumeValue } from '../state/keyframeStore'
 import type { TransformValues } from '@shared/keyframes'
@@ -209,6 +211,7 @@ function VolumeRow({ clip }: { clip: MediaClip }) {
 function AnimationTile({ def, selected, onPick }: { def: AnimationDef | null; selected: boolean; onPick: () => void }) {
   const [hover, setHover] = useState(false)
   const boxRef = useRef<HTMLDivElement | null>(null)
+  const walkerRef = useRef<HTMLDivElement | null>(null)
   const active = !!def && (hover || selected)
   useEffect(() => {
     const el = boxRef.current
@@ -217,15 +220,24 @@ function AnimationTile({ def, selected, onPick }: { def: AnimationDef | null; se
       const q = def ? poseAt(def, p, def.kind === 'combo' ? 2 : 0.6) : { scale: 1, dx: 0, dy: 0, opacity: 1 }
       el.style.transform = `translate(${q.dx * 100}%, ${q.dy * 100}%) scale(${q.scale})`
       el.style.opacity = String(q.opacity)
+      const walker = walkerRef.current
+      if (!walker) return
+      // The skeleton pull-down, small: the same sheet and timing as on the clip.
+      const f = pullFrame(p)
+      const n = Math.max(0, pullCell(f))
+      const { cols, frames } = SKELETON_SHEET
+      el.style.clipPath = `inset(${pullEdge(f) * 100}% 0 0 0)`
+      walker.style.left = `${50 - pullWalk(f) * 90}%`
+      walker.style.backgroundPosition = `${((n % cols) / (cols - 1)) * 100}% ${(Math.floor(n / cols) / (Math.ceil(frames / cols) - 1)) * 100}%`
     }
     if (!active) {
       // At rest: In tiles show their finished pose, Out tiles their starting pose.
-      apply(def?.kind === 'in' ? 1 : 0)
+      apply(def?.kind === 'in' ? 1 : def?.effect ? 0.62 : 0)
       return
     }
     let raf = 0
     const t0 = performance.now()
-    const span = def!.kind === 'combo' ? 2000 : 700
+    const span = def!.kind === 'combo' ? 2000 : def!.effect ? 1500 : 700
     const tick = (now: number) => {
       const cycle = (now - t0) % (span + 500)
       apply(Math.min(1, cycle / span))
@@ -244,7 +256,9 @@ function AnimationTile({ def, selected, onPick }: { def: AnimationDef | null; se
     >
       <div className="anim-tile-stage">
         {def ? (
-          <div ref={boxRef} className="anim-tile-box" />
+          <div ref={boxRef} className={`anim-tile-box ${def.effect ? 'large' : ''}`}>
+            {def.effect === 'skeletonPull' && <div ref={walkerRef} className="anim-tile-walker" style={{ backgroundImage: `url("${skeletonUrl}")` }} />}
+          </div>
         ) : (
           <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
             <circle cx="11" cy="11" r="8" fill="none" stroke="currentColor" strokeWidth="1.5" />

@@ -14,8 +14,8 @@
  * (1/6, 1/6, 5/6, 5/6) for steady drifts. Out animations are In animations played backwards, which
  * turns each ease-out into the matching ease-in (the clip accelerates away).
  */
-import type { ClipAnimations, ClipTransform, MediaClip, TransformKeyframe } from './types'
-import { interpolateTransform } from './types'
+import type { ClipAnimations, ClipEffect, ClipEffectType, ClipTransform, MediaClip, TransformKeyframe } from './types'
+import { activeEffects, interpolateTransform } from './types'
 import { easedSampleTimes } from './keyframes'
 
 export type AnimationKind = 'in' | 'out' | 'combo'
@@ -35,6 +35,9 @@ export interface AnimationDef {
   /** Seconds; CapCut's defaults are 0.5 s for In/Out and the whole clip for Combo. */
   defaultDuration: number
   pose: (p: number) => Pose
+  /** Drawn over the picture by this effect (its `start` and `duration` are the animation's) instead
+   *  of moving the clip. */
+  effect?: ClipEffectType
   /** Repeating motion (needs denser sampling). */
   periodic?: boolean
 }
@@ -137,7 +140,8 @@ const OUT_ANIMS: AnimationDef[] = [
   reversed('slide_up_out', 'Slide up', 'slide_down_in'),
   reversed('slide_down_out', 'Slide down', 'slide_up_in'),
   reversed('sink_out', 'Sink', 'rise_in'),
-  reversed('shake_out', 'Shake', 'shake_in')
+  reversed('shake_out', 'Shake', 'shake_in'),
+  { id: 'skeleton_pull', label: 'Skeleton pull-down', kind: 'out', defaultDuration: 1.5, pose: () => IDENTITY, effect: 'skeletonPull' }
 ]
 
 /** Number of whole cycles of a periodic combo that fit `duration` at ~`period` seconds each.
@@ -268,7 +272,7 @@ const r6 = (v: number) => Math.round(v * 1e6) / 1e6
  * the transform itself when nothing is animated, so callers can use identity to skip work.
  */
 export function animatedTransform(clip: Pick<MediaClip, 'animations' | 'duration' | 'transform'>): ClipTransform {
-  const windows = animationWindows(clip.animations, clip.duration)
+  const windows = animationWindows(clip.animations, clip.duration).filter((w) => !w.def.effect)
   if (windows.length === 0) return clip.transform
   const D = clip.duration
   const times = new Set<number>([0, D])
@@ -301,6 +305,15 @@ export function animatedTransform(clip: Pick<MediaClip, 'animations' | 'duration
       }
     })
   return { ...clip.transform, keyframes }
+}
+
+/** What to draw on a clip: its effects that are switched on, then the animations that are effects. */
+export function clipEffects(clip: { effects?: ClipEffect[]; effectsDisabled?: boolean; animations?: ClipAnimations; duration: number }): ClipEffect[] | undefined {
+  const own = activeEffects(clip)
+  const drawn = animationWindows(clip.animations, clip.duration).flatMap(({ def, start, end }): ClipEffect[] =>
+    def.effect ? [{ id: def.id, type: def.effect, params: { start, duration: end - start } }] : []
+  )
+  return drawn.length ? [...(own ?? []), ...drawn] : own
 }
 
 /** Preview helper: memoizes animatedTransform per clip object (clips are immutable in the store). */

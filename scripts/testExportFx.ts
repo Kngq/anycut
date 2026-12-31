@@ -1,6 +1,6 @@
 /**
  * Export test for the effects written once for preview and export (shared/fx): right length, a visible
- * change, and nothing drawn outside an overlay clip or on its clear parts.
+ * change, nothing drawn outside an overlay clip or on its clear parts, and the skeleton pull-down.
  *   npx tsx scripts/testExportFx.ts
  */
 import { spawnSync } from 'node:child_process'
@@ -10,6 +10,7 @@ import os from 'node:os'
 import ffmpegPath from 'ffmpeg-static'
 import { buildFfmpegPlan, planToFfmpegArgs } from '../src/shared/ffmpegGraph'
 import { RECIPES } from '../src/shared/fx'
+import { pullEdge } from '../src/shared/fx/skeletonPull'
 import { createEffect, createEmptyProject, defaultTransform, EFFECT_CATALOG, type MediaAsset, type MediaClip } from '../src/shared/types'
 
 const ff = process.env.FFMPEG_BIN || (ffmpegPath as string)
@@ -85,6 +86,27 @@ for (const type of types) {
   const clear = render([plain, {}], [cutout, { effects }])
   check(`${type} leaves the clear part of a cut-out clear`, far(clear.at(15, 280, 120), BASE) < 4 && far(clear.at(15, 60, 120), BASE) > 20)
 }
+
+// ── Skeleton pull-down over the clip's last 0.8 s ──
+const animations = { out: { id: 'skeleton_pull', duration: 0.8 } }
+const edgeAt = (n: number) => Math.round(pullEdge(((n / 30 - 0.2) / 0.8) * 45) * H)
+const bony = (s: Shot, n: number, bg: number[]) => {
+  let count = 0
+  for (let y = edgeAt(n) + 3; y < H; y += 2) for (let x = 0; x < W; x += 2) if (far(s.at(n, x, y), bg) > 60) count++
+  return count
+}
+const GREEN = [40, 160, 70]
+const top = source('top', () => GREEN)
+const main = render([top, { animations }])
+check('skeleton: the clip keeps its length and starts untouched', main.frames === FRAMES && bony(main, 3, GREEN) === 0)
+check('skeleton: it walks in', bony(main, 15, GREEN) > 150)
+check('skeleton: black above the edge on the main track', edgeAt(26) > 40 && far(main.at(26, 8, edgeAt(26) - 4), [0, 0, 0]) < 4 && far(main.at(26, 8, edgeAt(26) + 4), GREEN) < 6)
+for (const [label, over] of [['', {}], [' with a mask', { mask: { shape: 'rectangle', x: 0.5, y: 0.5, w: 1, h: 1, rotation: 0, feather: 0 } }], [' with a blend mode', { blendMode: 'normal' }]] as [string, Partial<MediaClip>][]) {
+  const above = render([plain, {}], [top, { animations, ...over }])
+  check(`skeleton on an overlay${label}: the picture beneath shows above the edge`, above.frames === FRAMES && far(above.at(26, 8, edgeAt(26) - 4), BASE) < 6 && far(above.at(26, 8, edgeAt(26) + 6), GREEN) < 8 && bony(above, 15, GREEN) > 150)
+}
+const image = render([plain, {}], [cutout, { animations }])
+check('skeleton on a cut-out image: clear stays clear', far(image.at(10, 280, 200), BASE) < 4 && far(image.at(26, 40, edgeAt(26) - 4), BASE) < 6 && far(image.at(26, 40, edgeAt(26) + 6), BASE) > 40)
 
 fs.rmSync(dir, { recursive: true, force: true })
 console.log(failed ? `${failed} failed` : 'all good')

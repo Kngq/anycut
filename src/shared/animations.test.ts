@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ANIMATION_CATALOG, animatedTransform, animationPoseAt, animationWindows, cubicBezier, easeOut } from './animations'
+import { ANIMATION_CATALOG, animatedTransform, animationPoseAt, animationWindows, clipEffects, cubicBezier, easeOut } from './animations'
+import { pullCell, pullEdge, pullWalk } from './fx/skeletonPull'
 import { defaultTransform, interpolateTransform } from './types'
 
 const clip = (duration: number, animations: Parameters<typeof animatedTransform>[0]['animations'], transform = defaultTransform()) => ({ duration, animations, transform })
@@ -67,5 +68,26 @@ describe('animatedTransform', () => {
     const at = (t: number) => interpolateTransform(tf, t)
     expect(at(1).x).toBeCloseTo(0.5, 5)
     expect(at(2).x).toBeCloseTo(-0.5, 3)
+  })
+})
+
+describe('clipEffects', () => {
+  const pull = { out: { id: 'skeleton_pull', duration: 1.5 } }
+  it('draws the skeleton pull-down after the clip\'s own effects, over its window', () => {
+    const own = { id: 'e', type: 'vignette' as const, params: {} }
+    expect(clipEffects({ effects: [own], animations: pull, duration: 4 })).toEqual([own, { id: 'skeleton_pull', type: 'skeletonPull', params: { start: 2.5, duration: 1.5 } }])
+    // Switching the effects off leaves the animation on.
+    expect(clipEffects({ effects: [own], effectsDisabled: true, animations: pull, duration: 1 })).toEqual([{ id: 'skeleton_pull', type: 'skeletonPull', params: { start: 0, duration: 1 } }])
+  })
+  it('adds nothing for animations that move the clip', () => {
+    expect(clipEffects({ animations: { out: { id: 'fade_out', duration: 1 } }, duration: 4 })).toBeUndefined()
+  })
+  it('leaves the transform alone', () => {
+    const c = clip(4, pull)
+    expect(animatedTransform(c)).toBe(c.transform)
+  })
+  it('the edge only ever falls, and the skeleton stops in the middle before it does', () => {
+    for (let f = 0; f < 45; f++) expect(pullEdge(f + 1)).toBeGreaterThanOrEqual(pullEdge(f))
+    expect([pullEdge(21), pullEdge(44), pullWalk(7), pullWalk(26), pullCell(5), pullCell(44)]).toEqual([0, 1, 1, 0, -1, 38])
   })
 })

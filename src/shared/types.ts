@@ -319,6 +319,7 @@ export type ClipEffectType =
   | 'luminance'
   | 'oldFootage'
   | 'radialBlur'
+  | 'skeletonPull' // not in the catalog: comes with the animation of that name (shared/animations.ts)
 
 export interface ClipEffect {
   /** Stable id so the Inspector can key/patch/remove a specific instance. */

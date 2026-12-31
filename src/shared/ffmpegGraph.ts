@@ -1,6 +1,6 @@
 import { activeEffects, effectParam, projectDuration, clipAudioFades, clipSpeedSegments, fontCatalogEntry, HOLD_SLACK, isFullCrop, resolveSourceOverridesWithAudio, type Clip, type ClipTransform, type EffectClip, type ExportSettings, type KeyframeEasing, type MediaAsset, type MediaClip, type Project, type ProjectCanvas, type Track } from './types'
 import { pictureTracks } from './effectLayers'
-import { animatedTransform } from './animations'
+import { animatedTransform, clipEffects } from './animations'
 import { trackedTransform } from './tracking'
 import { flattenSingleKeyframe, isClipSilent } from './keyframes'
 import { cleanedAudioPath } from './audioCleanup'
@@ -11,8 +11,8 @@ import { CLARITY_FALLOFF, CLARITY_SIGMA, type ParsedLut } from './adjust'
 import { activeBlend } from './blendModes'
 import { blendGraph, blurWithAlpha, escapeFilterPath, FLATTEN_ON_BLACK, keepAlpha, keyGraph, maskGraph, TO_BLEND_RGB, type GraphCtx } from './layerGraph'
 import { effectNeedsSubgraph, effectToFfmpegFilters, explosionSubgraph, isGeometryEffect, mirrorSubgraph, transitionToXfade, zoomBlurSubgraph } from './effects'
-import { RECIPES } from './fx'
-import { recipeGraph } from './fx/kit'
+import { CUTS, RECIPES } from './fx'
+import { cutAlphaGraph, recipeGraph } from './fx/kit'
 import { gridSize, moveTrackAss, type MoveTrackProbe } from './moveTrack'
 import { pixelStretchSubgraph } from './pixelStretch'
 import { audioOnlyArgs, DEFAULT_EXPORT_SETTINGS, isAudioOnly, NO_SOUND_MESSAGE, videoOutput } from './exportSettings'
@@ -243,7 +243,7 @@ export function buildFfmpegPlan(
         ...t,
         clips: clips
           // Effects switched off in the Inspector are gone before anything below looks for them.
-          .map((c) => (c.effects ? { ...c, effects: activeEffects(c) } : c))
+          .map((c) => (c.kind === 'media' ? { ...c, effects: clipEffects(c) } : c.effects ? { ...c, effects: activeEffects(c) } : c))
           .map((c) =>
             c.kind !== 'media' ? c : c.tracking ? { ...c, transform: trackedTransform(resolved.project, c) } : c.animations ? { ...c, transform: animatedTransform(c) } : c
           )
@@ -478,7 +478,7 @@ export function buildFfmpegPlan(
     // placed, so they never touch the picture below (the preview's clipLayer.ts does the same).
     const frame = clipFrameSize(clip, asset)
     let own = applyEffectsChain(base, clip, { ...frame, alpha: hasAlpha(clip, asset) || !!clip.chromaKey })
-    if (clip.mask) own = maskGraph(layerCtx, own, clip.mask, frame, hasAlpha(clip, asset) || !!clip.chromaKey)
+    if (clip.mask) own = maskGraph(layerCtx, own, clip.mask, frame, hasAlpha(clip, asset) || !!clip.chromaKey || !!clip.effects?.some((e) => CUTS[e.type]))
     if (activeBlend(clip.blendMode)) {
       // Blending happens in RGB: convert once here, so rotate and fade stay in RGB too.
       const rgb = nextLabel('blrgb')
@@ -600,6 +600,8 @@ export function buildFfmpegPlan(
         const options = { w: width, h: height, fps, duration: clip.duration, assetDir: (opts.effectAssetDir ?? '.').replace(/\/+$/, '') }
         const run = (from: string) => recipeGraph(recipe, layerCtx, from, (key) => effectParam(effect, key), options)
         current = frame?.alpha ? keepAlpha(layerCtx, current, run) : run(current)
+        const cut = frame && CUTS[effect.type]?.((key) => effectParam(effect, key))
+        if (cut) current = cutAlphaGraph(layerCtx, current, cut, options)
       } else if (effect.type === 'explosion') {
         // The sprite atlas, looped as a still at the project rate; one input per use (a filter
         // input can only be consumed once).
