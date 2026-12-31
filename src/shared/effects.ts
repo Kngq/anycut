@@ -13,11 +13,15 @@
  *  - `effectToFfmpegFilters()` — the export mirror: each effect -> ffmpeg filter string(s) to
  *    splice into the clip's filter chain. Pure, string-only, unit-testable.
  *
+ * Newer pixel effects (God rays and the rest of shared/fx) are written once and need no mirror.
+ *
  * See docs/capcut-effects-reimplementation.md for what each effect approximates in CapCut.
  */
 import { effectParam, shakeWave, type ClipEffect, type ClipEffectType } from './types'
 import { drawMoveTrack } from './moveTrack'
 import { drawPixelStretch } from './pixelStretch'
+import { RECIPES } from './fx'
+import { drawRecipe } from './fx/kit'
 import { drawZoomPasses, zoomBlurReach, zoomBlurReachExpr, zoomPassLines } from './zoomBlur'
 
 /**
@@ -122,6 +126,11 @@ export function applyPostEffects(
   const k = ctx.getTransform().a
   for (const e of effects) {
     if (isGeometryEffect(e.type)) continue
+    const recipe = RECIPES[e.type]
+    if (recipe) {
+      drawRecipe(recipe, ctx, rect, (key) => effectParam(e, key), localT, clipDuration)
+      continue
+    }
     switch (e.type) {
       case 'explosion': {
         const k = explosionFrame(localT, effectParam(e, 'speed'))
@@ -319,7 +328,7 @@ export function effectToFfmpegFilters(effect: ClipEffect, w: number, h: number, 
 /** True for effects whose export form is a labeled subgraph (not a comma-joinable inline
  *  filter). The graph builder routes these through the *Subgraph() functions below. */
 export function effectNeedsSubgraph(effect: ClipEffect): boolean {
-  return effect.type === 'mirror' || effect.type === 'explosion' || effect.type === 'zoomBlur' || effect.type === 'pixelStretch' || effect.type === 'moveTrack' || effect.type === 'choppy'
+  return effect.type === 'mirror' || effect.type === 'explosion' || effect.type === 'zoomBlur' || effect.type === 'pixelStretch' || effect.type === 'moveTrack' || effect.type === 'choppy' || !!RECIPES[effect.type]
 }
 
 /** Export form of Zoom blur over a stream of `duration` seconds that starts at frame 0. With `alpha`

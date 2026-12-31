@@ -1,4 +1,4 @@
-import { activeEffects, projectDuration, clipAudioFades, clipSpeedSegments, fontCatalogEntry, HOLD_SLACK, isFullCrop, resolveSourceOverridesWithAudio, type Clip, type ClipTransform, type EffectClip, type ExportSettings, type KeyframeEasing, type MediaAsset, type MediaClip, type Project, type ProjectCanvas, type Track } from './types'
+import { activeEffects, effectParam, projectDuration, clipAudioFades, clipSpeedSegments, fontCatalogEntry, HOLD_SLACK, isFullCrop, resolveSourceOverridesWithAudio, type Clip, type ClipTransform, type EffectClip, type ExportSettings, type KeyframeEasing, type MediaAsset, type MediaClip, type Project, type ProjectCanvas, type Track } from './types'
 import { pictureTracks } from './effectLayers'
 import { animatedTransform } from './animations'
 import { trackedTransform } from './tracking'
@@ -11,6 +11,8 @@ import { CLARITY_FALLOFF, CLARITY_SIGMA, type ParsedLut } from './adjust'
 import { activeBlend } from './blendModes'
 import { blendGraph, blurWithAlpha, escapeFilterPath, FLATTEN_ON_BLACK, keepAlpha, keyGraph, maskGraph, TO_BLEND_RGB, type GraphCtx } from './layerGraph'
 import { effectNeedsSubgraph, effectToFfmpegFilters, explosionSubgraph, isGeometryEffect, mirrorSubgraph, transitionToXfade, zoomBlurSubgraph } from './effects'
+import { RECIPES } from './fx'
+import { recipeGraph } from './fx/kit'
 import { gridSize, moveTrackAss, type MoveTrackProbe } from './moveTrack'
 import { pixelStretchSubgraph } from './pixelStretch'
 import { audioOnlyArgs, DEFAULT_EXPORT_SETTINGS, isAudioOnly, NO_SOUND_MESSAGE, videoOutput } from './exportSettings'
@@ -593,7 +595,12 @@ export function buildFfmpegPlan(
     const choppy = choppyEffect(effects)
     for (const effect of effects) {
       if (effect.type === 'choppy') continue // holds the finished picture, below
-      if (effect.type === 'explosion') {
+      const recipe = RECIPES[effect.type]
+      if (recipe) {
+        const options = { w: width, h: height, fps, duration: clip.duration, assetDir: (opts.effectAssetDir ?? '.').replace(/\/+$/, '') }
+        const run = (from: string) => recipeGraph(recipe, layerCtx, from, (key) => effectParam(effect, key), options)
+        current = frame?.alpha ? keepAlpha(layerCtx, current, run) : run(current)
+      } else if (effect.type === 'explosion') {
         // The sprite atlas, looped as a still at the project rate; one input per use (a filter
         // input can only be consumed once).
         const atlas = inputCount++

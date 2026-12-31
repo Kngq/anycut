@@ -313,6 +313,7 @@ export type ClipEffectType =
   | 'pixelStretch' // one row or column of pixels pulled out into streaks, see shared/pixelStretch.ts
   | 'moveTrack' // boxes on whatever moves, see shared/moveTrack.ts
   | 'choppy' // sticks on frames at uneven moments, with a slow-shutter smear, see shared/choppy.ts
+  | 'radialBlur' // written once for preview and export, see shared/fx
 
 export interface ClipEffect {
   /** Stable id so the Inspector can key/patch/remove a specific instance. */
@@ -449,6 +450,18 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
       { key: 'random', label: 'Randomness', min: 0, max: 1, step: 0.01, default: 0.8 },
       { key: 'smear', label: 'Smear', min: 0, max: 1, step: 0.01, default: 0.3 },
       { key: 'seed', label: 'Rhythm', min: 0, max: 9999, step: 1, default: 7, shuffle: true }
+    ]
+  },
+  {
+    type: 'radialBlur',
+    label: 'Radial blur',
+    params: [
+      { key: 'style', label: 'Style', min: 0, max: 1, step: 1, default: 0, options: ['Spin', 'Zoom'] },
+      { key: 'intensity', label: 'Intensity', min: 0, max: 1, step: 0.01, default: 0.6 },
+      { key: 'clear', label: 'Sharp middle', min: 0, max: 1, step: 0.01, default: 0.35 },
+      { key: 'x', label: 'Center left / right', min: 0, max: 1, step: 0.01, default: 0.5 },
+      { key: 'y', label: 'Center up / down', min: 0, max: 1, step: 0.01, default: 0.5 },
+      { key: 'glow', label: 'Glow', min: 0, max: 1, step: 0.01, default: 0.15 }
     ]
   }
 ]
