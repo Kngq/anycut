@@ -36,6 +36,13 @@ export function gridSize(w: number, h: number): { w: number; h: number } {
   return { w: Math.max(8, Math.round(w * k)), h: Math.max(8, Math.round(h * k)) }
 }
 
+/** How much of the smaller box the other one covers. */
+function overlap(a: Box, b: Box): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+  return w > 0 && h > 0 ? (w * h) / Math.min(a.w * a.h, b.w * b.h) : 0
+}
+
 /** Boxes (fractions of the frame) on the parts that changed since `prev`; busiest parts without it. */
 export function detectBoxes(cur: ArrayLike<number>, prev: ArrayLike<number> | null, w: number, h: number, opts: { count: number; size: number; bucket: number }): Box[] {
   const cols = Math.floor(w / CELL)
@@ -54,7 +61,7 @@ export function detectBoxes(cur: ArrayLike<number>, prev: ArrayLike<number> | nu
   // What the whole picture does (a pan, a flash) isn't an object moving.
   const base = prev ? [...motion].sort((a, b) => a - b)[Math.floor(motion.length / 2)] : 0
   // Something moving changes the place it left too; what's there now has less detail, so counts less.
-  const score = contrast.map((c, i) => c * (prev ? 0.35 : 1) + 3 * Math.max(0, motion[i] - base) * (0.2 + 0.8 * Math.min(1, c / 10)))
+  const score = contrast.map((c, i) => c * (prev ? 0.1 : 1) + 3 * Math.max(0, motion[i] - base) * (0.2 + 0.8 * Math.min(1, c / 10)))
   const floor = Math.max(3, 0.12 * score.reduce((a, b) => Math.max(a, b), 0))
   const order = [...score.keys()]
     .filter((i) => score[i] > floor)
@@ -83,7 +90,9 @@ export function detectBoxes(cur: ArrayLike<number>, prev: ArrayLike<number> | nu
     const [l, r, t, b] = [grow(-1, 0), grow(1, 0), grow(0, -1), grow(0, 1)].map((n) => (n + 0.5) * vary)
     const x0 = clamp((cx + 0.5 - l) / cols)
     const y0 = clamp((cy + 0.5 - t) / rows)
-    out.push({ x: x0, y: y0, w: clamp((cx + 0.5 + r) / cols) - x0, h: clamp((cy + 0.5 + b) / rows) - y0 })
+    const box = { x: x0, y: y0, w: clamp((cx + 0.5 + r) / cols) - x0, h: clamp((cy + 0.5 + b) / rows) - y0 }
+    // Boxes piled on each other read as a tangle of lines.
+    if (!out.some((o) => overlap(o, box) > 0.35)) out.push(box)
   }
   return out
 }

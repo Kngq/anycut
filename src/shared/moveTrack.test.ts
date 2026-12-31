@@ -18,8 +18,21 @@ describe('move track', () => {
   it('finds nothing in a flat picture and respects the count', () => {
     expect(detectBoxes(new Uint8Array(w * h), null, w, h, opts)).toEqual([])
     const noise = Uint8Array.from({ length: w * h }, (_, i) => (i * 7919) % 256)
-    expect(detectBoxes(noise, null, w, h, opts)).toHaveLength(21)
+    const some = detectBoxes(noise, null, w, h, { ...opts, count: 0.1 })
+    expect(some).toHaveLength(3)
+    expect(detectBoxes(noise, null, w, h, opts).length).toBeGreaterThan(3)
     expect(detectBoxes(noise, null, w, h, { ...opts, count: 0 })).toEqual([])
+  })
+  it('does not pile boxes on each other', () => {
+    const noise = Uint8Array.from({ length: w * h }, (_, i) => (i * 7919) % 256)
+    const boxes = detectBoxes(noise, null, w, h, { ...opts, count: 1 })
+    boxes.forEach((a, i) => {
+      for (const b of boxes.slice(i + 1)) {
+        const x = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
+        const y = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+        expect(Math.max(0, x) * Math.max(0, y)).toBeLessThanOrEqual(0.36 * Math.min(a.w * a.h, b.w * b.h))
+      }
+    })
   })
   it('colours: white at the end, red at the start', () => {
     expect(sliderColor(0.98)).toBe('#ffffff')
