@@ -3152,10 +3152,6 @@ input[type='range'].tl-zoom {
   padding: 0 4px 0 8px;
   border-radius: 4px;
 }
-.fx-row:hover,
-.fx-row:focus-within {
-  background: var(--control-bg);
-}
 .fx-row-name {
   flex: 1;
   min-width: 0;
@@ -3182,7 +3178,7 @@ input[type='range'].tl-zoom {
   opacity: 0;
 }
 .fx-row:hover .fx-row-btn,
-.fx-row:focus-within .fx-row-btn {
+.fx-row:has(:focus-visible) .fx-row-btn {
   opacity: 1;
 }
 .fx-row-btn:hover {
