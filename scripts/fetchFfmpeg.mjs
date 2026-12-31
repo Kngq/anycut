@@ -83,6 +83,44 @@ if (isMac || (process.platform === 'linux' && LINUX_BUILDS[argArch])) {
   }
 }
 
+// ffprobe-static's "arm64" macOS ffprobe is really an Intel binary, so on Apple silicon it runs through
+// Rosetta and macOS warns that anycut has a component that won't be supported. Replace it with the
+// arm64 ffprobe from the same build as the ffmpeg above.
+const MAC_ARM64_FFPROBE = {
+  url: 'https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip',
+  sha256: '6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd'
+}
+if (isMac && argArch === 'arm64') {
+  const probeBin = path.join(root, 'node_modules', 'ffprobe-static', 'bin', 'darwin', 'arm64', 'ffprobe')
+  const archs = () => execFileSync('lipo', ['-archs', probeBin], { encoding: 'utf8' }).trim()
+  if (archs() !== 'arm64') {
+    const res = await fetch(MAC_ARM64_FFPROBE.url)
+    if (!res.ok) {
+      console.error(`[fetchFfmpeg] download failed: HTTP ${res.status} ${MAC_ARM64_FFPROBE.url}`)
+      process.exit(1)
+    }
+    const archive = Buffer.from(await res.arrayBuffer())
+    const sum = crypto.createHash('sha256').update(archive).digest('hex')
+    if (sum !== MAC_ARM64_FFPROBE.sha256) {
+      console.error(`[fetchFfmpeg] checksum mismatch for ${MAC_ARM64_FFPROBE.url}: got ${sum}, expected ${MAC_ARM64_FFPROBE.sha256}`)
+      process.exit(1)
+    }
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anycut-ffprobe-'))
+    fs.writeFileSync(path.join(tmp, 'ffprobe.zip'), archive)
+    execFileSync('unzip', ['-oq', path.join(tmp, 'ffprobe.zip'), '-d', tmp])
+    // Swap in a new file rather than overwriting: macOS can kill a signed program rewritten in place.
+    fs.copyFileSync(path.join(tmp, 'ffprobe'), `${probeBin}.new`)
+    fs.chmodSync(`${probeBin}.new`, 0o755)
+    fs.renameSync(`${probeBin}.new`, probeBin)
+    fs.rmSync(tmp, { recursive: true, force: true })
+    if (archs() !== 'arm64') {
+      console.error('[fetchFfmpeg] the macOS arm64 ffprobe is still not an Apple silicon binary; refusing to package it')
+      process.exit(1)
+    }
+    console.log(`[fetchFfmpeg] installed Apple silicon ffprobe from ${MAC_ARM64_FFPROBE.url}`)
+  }
+}
+
 // Every platform: never package an ffmpeg that isn't redistributable. (An arm64 Mac can check an
 // x64 build through Rosetta.)
 const runner = process.platform === 'darwin' && argArch === 'x64' && process.arch === 'arm64' ? ['arch', ['-x86_64', ffmpegBin, '-hide_banner', '-L']] : [ffmpegBin, ['-hide_banner', '-L']]
