@@ -5,6 +5,7 @@ import { glow2 } from './glow2'
 import { goldenMagic } from './goldenMagic'
 import { godRays } from './godRays'
 import { luminance } from './luminance'
+import { oldFootage } from './oldFootage'
 import { radialBlur } from './radialBlur'
 
 export const RECIPES: Partial<Record<ClipEffectType, Recipe>> = {
@@ -12,5 +13,6 @@ export const RECIPES: Partial<Record<ClipEffectType, Recipe>> = {
   glow2,
   goldenMagic,
   luminance,
+  oldFootage,
   radialBlur
 }

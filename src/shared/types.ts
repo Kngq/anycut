@@ -317,6 +317,7 @@ export type ClipEffectType =
   | 'glow2'
   | 'goldenMagic'
   | 'luminance'
+  | 'oldFootage'
   | 'radialBlur'
 
 export interface ClipEffect {
@@ -495,6 +496,18 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
       { key: 'length', label: 'Streak length', min: 0, max: 1, step: 0.01, default: 0.5 },
       { key: 'angle', label: 'Angle', min: 0, max: 180, step: 1, default: 35 },
       { key: 'filter', label: 'Filter', min: 0, max: 1, step: 0.01, default: 1 }
+    ]
+  },
+  {
+    type: 'oldFootage',
+    label: 'Old Footage',
+    params: [
+      { key: 'speed', label: 'Speed', min: 0, max: 1, step: 0.01, default: 0.33 },
+      { key: 'filter', label: 'Black & white', min: 0, max: 1, step: 0.01, default: 0.8 },
+      { key: 'grain', label: 'Grain', min: 0, max: 1, step: 0.01, default: 0.5 },
+      { key: 'trails', label: 'Light trails', min: 0, max: 1, step: 0.01, default: 0.8 },
+      { key: 'blur', label: 'Smear', min: 0, max: 1, step: 0.01, default: 0.5 },
+      { key: 'glow', label: 'Glow', min: 0, max: 1, step: 0.01, default: 0.4 }
     ]
   },
   {

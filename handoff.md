@@ -974,9 +974,9 @@ pick), click dots or drag a rough outline, Whole / Just this part, Keep only thi
   `buildFfmpegPlan` drops them at the start, so nothing further down has to check.
 - Adding an effect to a clip whose effects are all off turns them back on.
 
-## Effects written once: Glow 2, God rays, Golden Magic, Luminance, Radial blur (2026-12-31)
+## Effects written once: Glow 2, God rays, Golden Magic, Luminance, Old Footage, Radial blur (2026-12-31)
 - Modelled on the look and controls of the CapCut effects of the same names; the code and pictures are our own.
 - **Write new pixel effects this way:** one `Recipe` in `src/shared/fx/<name>.ts`, built from the operations of `Kit` (`fx/kit.ts`: blur, zoom, spin, streak, ramp, mix, sheet, grain, dots, sprite…). The kit runs them on canvas for the preview and as ffmpeg filters for export, so there is no second version. Then add the type and catalog entry (`types.ts`) and a line in `fx/index.ts`; `scripts/testExportFx.ts` and `fx/fx.test.ts` pick it up from there.
 - Lengths are fractions of the shorter side. A number that changes over time is a `Level`: a function and the same formula in `T` for ffmpeg.
-- Moving pictures are sheets in `resources/effects`, registered in `renderer/effectAssets.ts`. `scripts/genParticleSheets.mjs` draws the gold dust (and light trails). Sheet sizes must match the `Sheet` in the recipe.
+- Moving pictures are sheets in `resources/effects`, registered in `renderer/effectAssets.ts`. `scripts/genParticleSheets.mjs` draws the gold dust and light trails. Sheet sizes must match the `Sheet` in the recipe.
 - `drawbox` paints the wrong colour on `gbrp`, and `overlay` with premultiplied alpha darkens on it: the kit avoids both.
