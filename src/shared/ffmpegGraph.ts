@@ -821,7 +821,11 @@ export function buildFfmpegPlan(
       }
       let current = clip.chromaKey ? keyGraph(layerCtx, start, clip.chromaKey, clipFrameSize(clip, asset), hasAlpha(clip, asset), grade(true)) : grade(false)(start)
       if (maskHere) current = maskGraph(layerCtx, current, maskHere, clipFrameSize(clip, asset), hasAlpha(clip, asset) || !!clip.chromaKey)
-      filters.push(`[${current}]${[...(onMain ? ['format=yuva420p', FLATTEN_ON_BLACK] : []), finishFilter, ...tail].join(',')}[${out}]`)
+      // After a two-input filter, ffmpeg 7.0 and older (Windows ships 6.1) drop the last frame at the next
+      // `fps`, which every finishFilter ends with. So pad, then cut to the frame count, like choppySubgraph.
+      const frames = clip.frozen ? 1 : Math.max(1, Math.ceil(clip.duration * fps - 1e-3))
+      const finish = ['tpad=stop=2:stop_mode=clone', finishFilter, `trim=end_frame=${frames}`]
+      filters.push(`[${current}]${[...(onMain ? ['format=yuva420p', FLATTEN_ON_BLACK] : []), ...finish, ...tail].join(',')}[${out}]`)
     }
     const chain = (input: string, trims: string[], tail: string[], out: string) => {
       const head = [...trims, ...smear]
