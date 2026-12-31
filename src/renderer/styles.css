@@ -3153,7 +3153,6 @@ input[type='range'].tl-zoom {
   border-radius: 4px;
 }
 .fx-row-name {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   font-size: 12px;
