@@ -315,6 +315,7 @@ export type ClipEffectType =
   | 'choppy' // sticks on frames at uneven moments, with a slow-shutter smear, see shared/choppy.ts
   | 'godRays' // these are written once for preview and export, see shared/fx
   | 'glow2'
+  | 'goldenMagic'
   | 'luminance'
   | 'radialBlur'
 
@@ -476,6 +477,14 @@ export const EFFECT_CATALOG: EffectCatalogEntry[] = [
     params: [
       { key: 'brightness', label: 'Brightness', min: 0, max: 1, step: 0.01, default: 0.5 },
       { key: 'size', label: 'Size', min: 0, max: 1, step: 0.01, default: 0.5 }
+    ]
+  },
+  {
+    type: 'goldenMagic',
+    label: 'Golden Magic',
+    params: [
+      { key: 'speed', label: 'Speed', min: 0, max: 1, step: 0.01, default: 0.33 },
+      { key: 'brightness', label: 'Brightness', min: 0, max: 1, step: 0.01, default: 1 }
     ]
   },
   {
