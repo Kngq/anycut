@@ -131,30 +131,32 @@ export default function FiltersPanel({ selectedClip }: { selectedClip: Clip | nu
 
   return (
     <div className="media-bin-body filters-panel">
-      <div className="pill-tabs filter-cats" role="tablist">
+      <div className="filter-cats" role="tablist" aria-label="Filter categories" aria-orientation="vertical">
         {FILTER_CATEGORIES.map((c) => (
-          <button key={c} role="tab" aria-selected={category === c} className={`pill-tab ${category === c ? 'active' : ''}`} onClick={() => setCategory(c)}>
+          <button key={c} role="tab" aria-selected={category === c} className={`filter-cat ${category === c ? 'active' : ''}`} onClick={() => setCategory(c)}>
             {c}
           </button>
         ))}
       </div>
-      {!usable && <div className="empty-hint filter-hint">Select a video or image clip on the timeline to apply a filter.</div>}
-      <div className="filter-grid">
-        <FilterTile def={null} source={source} selected={usable && !current} onPick={() => media && setClipFilter(media.id, undefined)} />
-        {FILTER_CATALOG.filter((f) => f.category === category).map((def) => (
-          <FilterTile
-            key={def.id}
-            def={def}
-            source={source}
-            selected={current === def.id}
-            onPick={() => {
-              if (!media || !usable) return
-              setClipFilter(media.id, { id: def.id, intensity: media.filter?.id === def.id ? media.filter.intensity : def.defaultIntensity })
-            }}
-          />
-        ))}
+      <div className="filter-list">
+        {!usable && <div className="empty-hint filter-hint">Select a video or image clip on the timeline to apply a filter.</div>}
+        <div className="filter-grid">
+          <FilterTile def={null} source={source} selected={usable && !current} onPick={() => media && setClipFilter(media.id, undefined)} />
+          {FILTER_CATALOG.filter((f) => f.category === category).map((def) => (
+            <FilterTile
+              key={def.id}
+              def={def}
+              source={source}
+              selected={current === def.id}
+              onPick={() => {
+                if (!media || !usable) return
+                setClipFilter(media.id, { id: def.id, intensity: media.filter?.id === def.id ? media.filter.intensity : def.defaultIntensity })
+              }}
+            />
+          ))}
+        </div>
+        {usable && current && <div className="empty-hint filter-hint">Adjust the intensity in the Inspector → Video → Filter.</div>}
       </div>
-      {usable && current && <div className="empty-hint filter-hint">Adjust the intensity in the Inspector → Video → Filter.</div>}
     </div>
   )
 }
