@@ -11,9 +11,9 @@
 
 .app-dialog h3 {
   margin: 14px 0 4px;
-  color: var(--text-dim);
-  font-size: 11.5px;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 14.5px;
+  font-weight: 650;
 }
 
 .app-dialog h3:first-child:not(section + section > h3) {

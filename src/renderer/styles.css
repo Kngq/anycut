@@ -2632,8 +2632,9 @@ input[type='range'].tl-zoom {
 }
 
 .modal-title {
-  font-size: 13px;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 19px;
+  font-weight: 650;
 }
 
 .modal-actions {
