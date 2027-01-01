@@ -739,6 +739,22 @@ export function buildFfmpegPlan(
         `format=${alpha ? 'yuva420p' : 'yuv420p'}`
       )
     }
+    if (fin.wash) {
+      // washLight() in shared/filters.ts, drawn once at the first frame's size and screened on in RGB.
+      const [v, f, w] = ['wav', 'waf', 'wag'].map(nextLabel)
+      const t = '((X+0.5)/W+(Y+0.5)/H)'
+      const light = (i: number) => {
+        const [a, b, c] = fin.wash!.map((s) => (s[i] * 255).toFixed(3))
+        return `'if(lt(${t},1),${a}+(${b}-${a})*${t},${b}+(${c}-${b})*(${t}-1))'`
+      }
+      parts.push(
+        `scale=in_color_matrix=bt709:in_range=tv,format=${alpha ? 'gbrap' : 'gbrp'}`,
+        `split[${v}][${f}];[${f}]trim=end_frame=1,geq=r=${light(0)}:g=${light(1)}:b=${light(2)}[${w}];[${v}][${w}]blend=` +
+          [0, 1, 2].map((i) => `c${i}_mode=screen`).join(':') +
+          (alpha ? ':c3_mode=normal' : ''),
+        `scale=out_color_matrix=bt709:out_range=tv,format=${alpha ? 'yuva420p' : 'yuv420p'}`
+      )
+    }
     if (fin.grain > 0) parts.push(`noise=c0s=${Math.round(fin.grain * 22)}:c0f=t`)
     if (fin.vignette > 0) parts.push(`vignette=angle=${vignetteAngle(fin.vignette).toFixed(4)}`)
     if (grade.spatial && grade.spatial.sharpen > 0) parts.push(`unsharp=3:3:${grade.spatial.sharpen.toFixed(3)}:3:3:0`)

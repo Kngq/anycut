@@ -13,6 +13,8 @@
 
 export type Rgb = [number, number, number]
 
+export type Wash = [Rgb, Rgb, Rgb]
+
 export interface FilterDef {
   id: string
   label: string
@@ -28,6 +30,8 @@ export interface FilterDef {
   glow?: number
   /** Print-style dot screen: the picture shows through a 45° grid of dots that grow with brightness. */
   halftone?: number
+  /** Coloured light screened over the frame on the diagonal: top left, middle, bottom right. */
+  wash?: Wash
   grain?: number
   vignette?: number
 }
@@ -131,15 +135,6 @@ const sunlitFields = (c: Rgb): Rgb => {
   return pipe(c, (x) => balance(x, mix(-0.4, 1.0, w), -0.7), (x) => vibrance(x, 0.12))
 }
 
-/** Sunset tint: violet shadows, pink mids and orange highlights, laid over the picture's own
- *  colours (`amt` = how much of the tint replaces them). */
-const sunsetTint = (c: Rgb, amt: number): Rgb => {
-  const y = clamp01(luma(c))
-  const [violet, pink, orange]: Rgb[] = [[0.2, 0.05, 0.32], [0.86, 0.34, 0.54], [1, 0.8, 0.56]]
-  const tint = y < 0.5 ? map(violet, (v, i) => mix(v, pink[i], y / 0.5)) : map(pink, (v, i) => mix(v, orange[i], (y - 0.5) / 0.5))
-  return map(c, (v, i) => mix(v, tint[i], amt))
-}
-
 export const FILTER_CATALOG: FilterDef[] = [
   /* Featured */
   {
@@ -174,9 +169,11 @@ export const FILTER_CATALOG: FilterDef[] = [
     id: 'rio_de_janeiro',
     label: 'Rio de Janeiro',
     category: 'Featured',
-    defaultIntensity: 0.9,
-    // The look of Instagram's Stories filter of that name: a warm pink, purple and orange sunset.
-    grade: (c) => pipe(c, (x) => vibrance(x, 0.15), (x) => sunsetTint(x, 0.6))
+    defaultIntensity: 1,
+    // Instagram's Stories filter of that name, measured from a before/after picture: purple
+    // light from the top left turning pink, then orange. Lifts the shadows, leaves whites alone.
+    grade: (c) => contrast(c, 0.12),
+    wash: [[0.29, 0.13, 0.47], [0.46, 0.14, 0.37], [0.65, 0.24, 0.22]]
   },
   {
     id: 'clear_ii',
@@ -798,6 +795,7 @@ export function filterFinish(def: FilterDef, intensity: number) {
     soften: (def.soften ?? 0) * intensity,
     glow: (def.glow ?? 0) * intensity,
     halftone: (def.halftone ?? 0) * intensity,
+    wash: def.wash ? (def.wash.map((c) => map(c, (v) => v * intensity)) as Wash) : null,
     grain: (def.grain ?? 0) * intensity,
     vignette: (def.vignette ?? 0) * intensity
   }
@@ -814,6 +812,13 @@ export const HALFTONE_HARDNESS = 2.5
 export const halftoneMask = (luma01: number, x: number, y: number) => {
   const s = 0.5 + 0.25 * (Math.cos((x + y) * Math.SQRT2 * Math.PI) + Math.cos((x - y) * Math.SQRT2 * Math.PI))
   return clamp01((luma01 + s - 1) * HALFTONE_HARDNESS + 0.5)
+}
+
+/** The wash's light at (x, y), each 0..1 from the top left. Screened on: c + light·(1 − c). The
+ *  shader and the export graph repeat this formula. */
+export const washLight = (wash: Wash, x: number, y: number): Rgb => {
+  const t = x + y // 0 top left, 1 on the middle diagonal, 2 bottom right
+  return map(wash[0], (v, i) => (t < 1 ? mix(v, wash[1][i], t) : mix(wash[1][i], wash[2][i], t - 1)))
 }
 
 /** ffmpeg `vignette` angle for an amount (the preview shader uses the same cos⁴ falloff). */

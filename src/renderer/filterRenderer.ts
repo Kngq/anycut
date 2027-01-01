@@ -4,7 +4,7 @@
  * TEXTURE_3D sampled with hardware trilinear filtering (lut3d uses interp=trilinear). After it,
  * the same spatial passes export runs, in the same order:
  *   filter: glow (before the LUT: a blurred copy screened over the picture)
- *   filter: soften / sharpen / vignette / grain   (export: gblur / unsharp / vignette / noise)
+ *   filter: soften / sharpen / wash / vignette / grain   (export: gblur / unsharp / blend / vignette / noise)
  *   adjust: sharpen (3×3 luma unsharp), clarity (luma vs a Gaussian blur), vignette (CapCut's
  *           smoothstep mask), particles (uniform luma noise)
  *
@@ -37,6 +37,8 @@ uniform vec2 uTexel;     // one output pixel in source UVs
 uniform float uSharpen;
 uniform float uGlow;
 uniform float uHalftone;
+uniform float uHasWash;
+uniform vec3 uWash[3];   // light at the top left, middle and bottom right
 uniform float uSoften;   // blur radius in output pixels
 uniform float uGrain;
 uniform float uVignette; // ffmpeg vignette angle
@@ -110,6 +112,13 @@ void main() {
       }
     c.rgb *= 1.0 - uHalftone + uHalftone * m / 9.0;
   }
+  if (uHasWash > 0.5) {
+    // washLight() in shared/filters.ts.
+    float t = vUv.x + 1.0 - vUv.y;
+    vec3 light = t < 1.0 ? mix(uWash[0], uWash[1], t) : mix(uWash[1], uWash[2], t - 1.0);
+    c.rgb = clamp(c.rgb, 0.0, 1.0);
+    c.rgb += light * (1.0 - c.rgb);
+  }
   if (uVignette > 0.0) {
     vec2 d = (vUv - 0.5);
     // Pixel distance over the half-diagonal, as ffmpeg's vignette measures it.
@@ -159,6 +168,8 @@ const UNIFORMS = [
   'uSharpen',
   'uGlow',
   'uHalftone',
+  'uHasWash',
+  'uWash',
   'uSoften',
   'uGrain',
   'uVignette',
@@ -353,6 +364,8 @@ export function renderGraded(
   gl.uniform1f(u.uSharpen, fin.sharpen * 1.6)
   gl.uniform1f(u.uGlow, fin.glow)
   gl.uniform1f(u.uHalftone, fin.halftone)
+  gl.uniform1f(u.uHasWash, fin.wash ? 1 : 0)
+  if (fin.wash) gl.uniform3fv(u.uWash, fin.wash.flat())
   // Export blurs with sigma = soften·0.4 % of the source height; same fraction of the output.
   gl.uniform1f(u.uSoften, fin.soften * 0.004 * h)
   gl.uniform1f(u.uGrain, (fin.grain * 22) / 255)

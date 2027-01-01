@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CLARITY_SIGMA } from './adjust'
-import { GLOW_SIGMA, buildLut, FILTER_CATALOG, FILTER_CATEGORIES, gradeColor, LUT_SIZE, lutToCube } from './filters'
+import { GLOW_SIGMA, buildLut, FILTER_CATALOG, FILTER_CATEGORIES, gradeColor, LUT_SIZE, lutToCube, filterFinish, washLight } from './filters'
 
 const NEGATIVES = ['negative', 'film_negative', 'bw_negative']
 const luma = (c: number[]) => (c[0] + c[1] + c[2]) / 3
@@ -9,6 +9,14 @@ describe('filters', () => {
   it('Negative turns every colour into its opposite', () => {
     const def = FILTER_CATALOG.find((f) => f.id === 'negative')!
     gradeColor(def, [0, 0.25, 1], 1).forEach((v, i) => expect(v).toBeCloseTo([1, 0.75, 0][i]))
+  })
+  it('Rio de Janeiro goes from purple at the top left to orange at the bottom right', () => {
+    const def = FILTER_CATALOG.find((f) => f.id === 'rio_de_janeiro')!
+    const [tl, br] = [washLight(def.wash!, 0, 0), washLight(def.wash!, 1, 1)]
+    expect(tl[2]).toBeGreaterThan(tl[0])
+    expect(br[0]).toBeGreaterThan(br[2] * 2)
+    expect(filterFinish(def, 0).wash!.flat().every((v) => v === 0)).toBe(true)
+    expect(filterFinish(def, 0.5).wash![1][0]).toBeCloseTo(def.wash![1][0] / 2)
   })
   it('preview shares one blur between glow and clarity, so their sigmas must match', () => {
     expect(GLOW_SIGMA).toBe(CLARITY_SIGMA)

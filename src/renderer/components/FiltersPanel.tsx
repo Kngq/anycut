@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { buildLut, FILTER_CATALOG, FILTER_CATEGORIES, GLOW_SIGMA, halftoneMask, LUT_SIZE, type FilterDef } from '@shared/filters'
+import { buildLut, FILTER_CATALOG, FILTER_CATEGORIES, GLOW_SIGMA, halftoneMask, LUT_SIZE, washLight, type FilterDef } from '@shared/filters'
 import type { Clip, MediaAsset } from '@shared/types'
 import { useProjectStore } from '../state/projectStore'
 import { drawStockCover, stockReady } from '../stockImages'
@@ -97,6 +97,14 @@ function FilterTile({ def, source, selected, onPick }: { def: FilterDef | null; 
         const p = i / 4
         const m = halftoneMask((0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255, (p % TILE_W) / 5, Math.floor(p / TILE_W) / 5)
         for (let ch = 0; ch < 3; ch++) d[i + ch] *= m
+      }
+    }
+    if (def.wash) {
+      const d = img.data
+      for (let i = 0; i < d.length; i += 4) {
+        const p = i / 4
+        const light = washLight(def.wash, ((p % TILE_W) + 0.5) / TILE_W, (Math.floor(p / TILE_W) + 0.5) / TILE_H)
+        for (let ch = 0; ch < 3; ch++) d[i + ch] += light[ch] * (255 - d[i + ch])
       }
     }
     g.putImageData(img, 0, 0)

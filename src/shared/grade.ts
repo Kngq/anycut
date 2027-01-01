@@ -3,7 +3,7 @@
  *
  *   1. one 3D LUT: the filter's grade, then Adjust's colour stage (curves → Basic → HSL →
  *      imported LUT → skin tone protection), sampled at LUT_SIZE³ and trilinear-interpolated
- *   2. the filter's spatial finish (sharpen / soften / grain / vignette, shared/filters.ts);
+ *   2. the filter's spatial finish (sharpen / soften / wash / grain / vignette, shared/filters.ts);
  *      its glow is the exception, and goes on before the LUT
  *   3. Adjust's spatial passes: clarity → sharpen → vignette → particles (shared/adjust.ts)
  */
@@ -19,7 +19,7 @@ export interface ClipGrade {
   spatial: AdjustSpatial | null
 }
 
-const NO_FINISH = { sharpen: 0, soften: 0, glow: 0, halftone: 0, grain: 0, vignette: 0 }
+const NO_FINISH = { sharpen: 0, soften: 0, glow: 0, halftone: 0, wash: null, grain: 0, vignette: 0 }
 
 /** Null when the clip has neither a filter nor any Adjust change. `userLut` is the parsed
  *  adjust.lut file (missing / still loading = that LUT is left out). */
