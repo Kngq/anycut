@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import ffmpegPath from 'ffmpeg-static'
 import { buildFfmpegPlan, planToFfmpegArgs } from '../src/shared/ffmpegGraph'
-import { FILTER_CATALOG, gradeColor, HALFTONE_PITCH, halftoneMask, type Rgb } from '../src/shared/filters'
+import { FILTER_CATALOG, gradeColor, HALFTONE_PITCH, halftoneMask, washLight, type Rgb } from '../src/shared/filters'
 import { createEmptyProject, defaultTransform, type MediaClip } from '../src/shared/types'
 
 const dir = process.env.ANYCUT_TEST_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'anycut-filters-'))
@@ -52,10 +52,22 @@ for (const def of FILTER_CATALOG) {
     for (let y = 112; y < 128; y++) for (let x = 152; x < 168; x++) sum += halftoneMask(luma, (x + 0.5) / (240 * HALFTONE_PITCH), (y + 0.5) / (240 * HALFTONE_PITCH))
     show = 1 - def.halftone + (def.halftone * sum) / 256
   }
-  const want = graded.map((x) => Math.round(x * show * 255))
-  const err = Math.max(...got.map((g, i) => Math.abs(g - want[i])))
-  const ok = err <= 8
+  /** The flat picture's colour at (x, y), with the filter's wash screened on. */
+  const at = (x: number, y: number) => {
+    const light = def.wash ? washLight(def.wash, x / 320, y / 240) : [0, 0, 0]
+    return graded.map((v, i) => Math.round((v * show + light[i] * (1 - v * show)) * 255))
+  }
+  const want = at(160, 120)
+  let err = Math.max(...got.map((g, i) => Math.abs(g - want[i])))
+  // A wash changes across the frame: check two opposite corners as well.
+  for (const [x, y] of def.wash ? [[8, 8], [312, 232]] : []) {
+    const px = ff(['-v', 'error', '-ss', '0.5', '-i', out, '-frames:v', '1', '-vf', `crop=16:16:${x - 8}:${y - 8},scale=1:1:flags=area:in_color_matrix=bt709:in_range=tv,format=rgb24`, '-f', 'rawvideo', '-']).stdout
+    at(x, y).forEach((v, i) => (err = Math.max(err, Math.abs(v - px[i]))))
+  }
+  // One second at 30 fps. Older ffmpeg drops the last frame after a blend (FFMPEG_BIN tests another ffmpeg).
+  const frames = ff(['-v', 'error', '-i', out, '-f', 'framemd5', '-']).stdout.toString().split('\n').filter((l) => l && !l.startsWith('#')).length
+  const ok = err <= 8 && frames === 30
   if (!ok) failed++
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${def.label.padEnd(18)} want ${want.join(',').padEnd(12)} got ${got.join(',').padEnd(12)} (max err ${err})`)
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${def.label.padEnd(18)} want ${want.join(',').padEnd(12)} got ${got.join(',').padEnd(12)} (max err ${err}, ${frames} frames)`)
 }
 process.exit(failed ? 1 : 0)

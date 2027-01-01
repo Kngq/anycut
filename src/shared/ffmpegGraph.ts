@@ -826,6 +826,14 @@ export function buildFfmpegPlan(
     // Choppy shutter's smear averages the footage's own frames, before green screen and colour.
     const choppy = asset.kind === 'image' || clip.frozen ? undefined : choppyEffect(clip.effects)
     const smear = choppy ? choppySmearFilters(choppy, fps) : []
+    // After a two-input filter, ffmpeg 7.0 and older (Windows ships 6.1) drop the last frame at the next
+    // `fps`, which every finishFilter ends with. So pad, then cut to the frame count, like choppySubgraph.
+    const frames = clip.frozen ? 1 : Math.max(1, Math.ceil(clip.duration * fps - 1e-3))
+    const keepLastFrame = (finish: string) => `tpad=stop=2:stop_mode=clone,${finish},trim=end_frame=${frames}`
+    const filterFin = clipGrade(clip.filter, undefined)?.finish
+    // A filter that blends a still or blurred copy in (glow, halftone, wash) goes to the project's frame
+    // rate and is padded before the blend: older ffmpeg gives frames added after it no time of their own.
+    const blends = !!filterFin && (filterFin.glow > 0 || filterFin.halftone > 0 || !!filterFin.wash)
     const layered = (input: string, head: string[], tail: string[], out: string) => {
       const start = nextLabel('lysrc')
       filters.push(`[${input}]${[...head, toFrame.replace(/,$/, '')].filter(Boolean).join(',') || 'null'}[${start}]`)
@@ -837,20 +845,17 @@ export function buildFfmpegPlan(
       }
       let current = clip.chromaKey ? keyGraph(layerCtx, start, clip.chromaKey, clipFrameSize(clip, asset), hasAlpha(clip, asset), grade(true)) : grade(false)(start)
       if (maskHere) current = maskGraph(layerCtx, current, maskHere, clipFrameSize(clip, asset), hasAlpha(clip, asset) || !!clip.chromaKey)
-      // After a two-input filter, ffmpeg 7.0 and older (Windows ships 6.1) drop the last frame at the next
-      // `fps`, which every finishFilter ends with. So pad, then cut to the frame count, like choppySubgraph.
-      const frames = clip.frozen ? 1 : Math.max(1, Math.ceil(clip.duration * fps - 1e-3))
-      const finish = ['tpad=stop=2:stop_mode=clone', finishFilter, `trim=end_frame=${frames}`]
-      filters.push(`[${current}]${[...(onMain ? ['format=yuva420p', FLATTEN_ON_BLACK] : []), ...finish, ...tail].join(',')}[${out}]`)
+      filters.push(`[${current}]${[...(onMain ? ['format=yuva420p', FLATTEN_ON_BLACK] : []), keepLastFrame(finishFilter), ...tail].join(',')}[${out}]`)
     }
     const chain = (input: string, trims: string[], tail: string[], out: string) => {
-      const head = [...trims, ...smear]
+      const head = [...trims, ...smear, ...(blends ? [`fps=${fps}`, 'tpad=stop=2:stop_mode=clone'] : [])]
       if (clip.chromaKey || maskHere) {
         layered(input, head, tail, out)
         return
       }
       // The main track sits on black: lay a see-through picture on it, or its hidden pixels would show.
-      const finishOn = onMain && hasAlpha(clip, asset) ? `format=yuva420p,${FLATTEN_ON_BLACK},${finishFilter}` : finishFilter
+      const onBlack = onMain && hasAlpha(clip, asset) ? `format=yuva420p,${FLATTEN_ON_BLACK},${finishFilter}` : finishFilter
+      const finishOn = blends ? `${onBlack},trim=end_frame=${frames}` : onBlack
       if (!needsSub) {
         filters.push(`[${input}]${[...head, pre, finishOn, ...tail].filter(Boolean).join(',')}[${out}]`)
         return
