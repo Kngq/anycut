@@ -695,6 +695,7 @@ when the block is at least 20 px wide, sits above the clips (z 6/7), and has tri
   blotchy, so ours inverts everything. **Negative** is a plain colour inversion.
 - **Dream Silk, Blooming Fields, Silk + Fields (2026-12-26):** rebuilt from the reel's before/after, since CapCut had not downloaded either one on this Mac. The reel only shows both applied together, so the split between the two is a judgement. They add a new filter finish, `glow` (blur sigma 2 % of height, screened on before the LUT), in both `filterRenderer.ts` and `clipFilterChain`.
 - **Retro Halftone (2026-12-26):** from a screenshot of a DaVinci look. New finish `halftone`: a 45° dot screen (`halftoneMask`, spacing 0.65 % of the clip's shorter side) that scales the picture's own colours.
+- **Rio de Janeiro** (Featured, 2027-01-01): after Instagram's Stories filter, set by eye from written descriptions (pink, purple, orange). The tint follows brightness: violet shadows, pink mids, orange highlights (`sunsetTint`).
 - The None tile in Filters has no picture. Effects also has a None card, which clears all effects in one undo step (`src/renderer/clearEffects.ts`).
 
 ## Preview black flashes (2026-11-22)

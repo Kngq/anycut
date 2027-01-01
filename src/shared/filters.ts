@@ -131,6 +131,15 @@ const sunlitFields = (c: Rgb): Rgb => {
   return pipe(c, (x) => balance(x, mix(-0.4, 1.0, w), -0.7), (x) => vibrance(x, 0.12))
 }
 
+/** Sunset tint: violet shadows, pink mids and orange highlights, laid over the picture's own
+ *  colours (`amt` = how much of the tint replaces them). */
+const sunsetTint = (c: Rgb, amt: number): Rgb => {
+  const y = clamp01(luma(c))
+  const [violet, pink, orange]: Rgb[] = [[0.2, 0.05, 0.32], [0.86, 0.34, 0.54], [1, 0.8, 0.56]]
+  const tint = y < 0.5 ? map(violet, (v, i) => mix(v, pink[i], y / 0.5)) : map(pink, (v, i) => mix(v, orange[i], (y - 0.5) / 0.5))
+  return map(c, (v, i) => mix(v, tint[i], amt))
+}
+
 export const FILTER_CATALOG: FilterDef[] = [
   /* Featured */
   {
@@ -160,6 +169,14 @@ export const FILTER_CATALOG: FilterDef[] = [
     grade: (c) => sunlitFields(silkTone(c)),
     glow: 0.8,
     soften: 0.35
+  },
+  {
+    id: 'rio_de_janeiro',
+    label: 'Rio de Janeiro',
+    category: 'Featured',
+    defaultIntensity: 0.9,
+    // The look of Instagram's Stories filter of that name: a warm pink, purple and orange sunset.
+    grade: (c) => pipe(c, (x) => vibrance(x, 0.15), (x) => sunsetTint(x, 0.6))
   },
   {
     id: 'clear_ii',
